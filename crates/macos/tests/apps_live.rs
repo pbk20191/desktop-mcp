@@ -38,7 +38,9 @@ fn input_reaches_the_frontmost_window_under_the_point() {
 fn the_finder_is_found_by_name_and_bundle_id() {
     let pid = by_bundle_id("com.apple.finder").expect("the Finder runs");
     assert_eq!(by_name("finder"), Some(pid));
-    assert!(!name(pid, None).is_empty());
+    if desktop_mcp_macos::ax::trusted() {
+        assert!(!name(pid, None).is_empty(), "the AX title");
+    }
     assert_eq!(by_name("No Such App desktop-mcp"), None);
     assert_eq!(by_bundle_id("com.example.no-such-app"), None);
 }
