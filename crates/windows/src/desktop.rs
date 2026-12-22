@@ -3,9 +3,7 @@
 use crate::pool;
 use desktop_mcp_core::app::FrameChange;
 use desktop_mcp_core::clipboard::{Clipboard, ClipboardWrite};
-use desktop_mcp_core::html::Element;
 use desktop_mcp_core::input::Event as InputEvent;
-use desktop_mcp_core::io::Stream;
 use desktop_mcp_core::mcp::Desktop;
 use desktop_mcp_core::open::{Application, Target as OpenTarget};
 use desktop_mcp_core::permissions::{Automation, Permission, PermissionState};
@@ -15,7 +13,6 @@ use desktop_mcp_core::spotlight::{Found, Search};
 use desktop_mcp_core::wait::RunningApp;
 use desktop_mcp_core::window::WindowSource;
 use std::future::Future;
-use std::net::IpAddr;
 use std::path::Path;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -55,20 +52,6 @@ impl Desktop for WindowsDesktop {
         }
         let command = command.to_string();
         Box::pin(async move { crate::shell::run(&command, timeout).await })
-    }
-
-    fn resolve(&self, host: &str) -> Pending<Result<Vec<IpAddr>, String>> {
-        let host = host.to_string();
-        Box::pin(async move { crate::net::resolve(&host).await })
-    }
-
-    fn connect(&self, host: &str, port: u16, tls: bool) -> Pending<Result<Box<dyn Stream>, String>> {
-        let host = host.to_string();
-        Box::pin(async move { crate::net::SocketIo::connect(&host, port, tls).await.map(|io| Box::new(io) as Box<dyn Stream>) })
-    }
-
-    fn parse_html(&self, body: Vec<u8>, charset: Option<String>) -> Pending<Option<Element>> {
-        Box::pin(pool::offload(move || crate::html::parse(&body, charset.as_deref())))
     }
 
     fn background(&self, work: Box<dyn FnOnce() + Send>) -> Pending<()> {

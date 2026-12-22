@@ -42,7 +42,7 @@ switched to) is described in `crates/README.md`, not in the contract.
 
 Tools split into two groups, which matters for headless use:
 
-- **Core tools** work without a display: `Shell`, `Scrape`, `Wait`, and the like. They run on a
+- **Core tools** work without a display: `Shell`, `Wait`, and the like. They run on a
   server or in CI as they are.
 - **Desktop tools** need a session to drive: `Snapshot`, `Click`, `Type`, `Screenshot`, `App`.
   Without a display they return an error result instead of failing to start. On a headless

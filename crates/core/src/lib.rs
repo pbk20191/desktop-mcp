@@ -5,8 +5,6 @@ pub mod tuning;
 pub mod io;
 pub mod mcp;
 pub mod shell;
-pub mod html;
-pub mod scrape;
 pub mod clipboard;
 pub mod open;
 pub mod shortcuts;

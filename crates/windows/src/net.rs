@@ -1,44 +1,16 @@
-//! Outgoing connections for Scrape over WinRT sockets: name resolution and a `StreamSocket` byte stream (TLS by
-//! the system when asked). Completions arrive through WinRT async operations, awaited on the main loop.
+//! A WinRT `StreamSocket` as a byte stream. Completions arrive through WinRT async operations, awaited on the main
+//! loop.
 use std::future::{Future, IntoFuture};
 use std::io;
 use std::net::IpAddr;
 use std::pin::Pin;
 use std::task::{ready, Context, Poll};
-use windows::core::{Interface, HSTRING};
+use windows::core::Interface;
 use windows::Foundation::IClosable;
-use windows::Networking::Sockets::{DatagramSocket, SocketProtectionLevel, StreamSocket};
-use windows::Networking::{HostName, HostNameType};
+use windows::Networking::Sockets::StreamSocket;
 use windows::Storage::Streams::{Buffer, DataReader, DataWriter, InputStreamOptions};
 
 const READ_SIZE: u32 = 64 * 1024;
-
-/// The addresses `host` resolves to; a numeric address is returned as it is.
-pub async fn resolve(host: &str) -> Result<Vec<IpAddr>, String> {
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
-    if let Ok(address) = bare.parse::<IpAddr>() {
-        return Ok(vec![address]);
-    }
-    let name = HostName::CreateHostName(&HSTRING::from(host)).map_err(|error| error.message())?;
-    let pairs = DatagramSocket::GetEndpointPairsAsync(&name, &HSTRING::from("0")).map_err(|error| error.message())?.into_future().await.map_err(|error| error.message())?;
-    let mut addresses = Vec::new();
-    for pair in pairs {
-        let Ok(remote) = pair.RemoteHostName() else { continue };
-        if !matches!(remote.Type(), Ok(HostNameType::Ipv4) | Ok(HostNameType::Ipv6)) {
-            continue;
-        }
-        // An IPv6 canonical name may carry a zone ("fe80::1%3").
-        if let Ok(address) = remote.CanonicalName().map(|name| name.to_string()).unwrap_or_default().split('%').next().unwrap_or_default().parse::<IpAddr>() {
-            if !addresses.contains(&address) {
-                addresses.push(address);
-            }
-        }
-    }
-    if addresses.is_empty() {
-        return Err("no addresses".to_string());
-    }
-    Ok(addresses)
-}
 
 type Pending<T> = Pin<Box<dyn Future<Output = io::Result<T>>>>;
 
@@ -56,22 +28,7 @@ pub struct SocketIo {
 }
 
 impl SocketIo {
-    /// Connects to `host`:`port`; with `tls`, over TLS 1.2 or later validated the way the system validates.
-    pub async fn connect(host: &str, port: u16, tls: bool) -> Result<SocketIo, String> {
-        let socket = StreamSocket::new().map_err(|error| error.message())?;
-        let _ = socket.Control().and_then(|control| control.SetNoDelay(true));
-        let name = HostName::CreateHostName(&HSTRING::from(host)).map_err(|error| error.message())?;
-        let protection = if tls { SocketProtectionLevel::Tls12 } else { SocketProtectionLevel::PlainSocket };
-        socket
-            .ConnectWithProtectionLevelAsync(&name, &HSTRING::from(port.to_string()), protection)
-            .map_err(|error| error.message())?
-            .into_future()
-            .await
-            .map_err(|error| error.message())?;
-        Ok(SocketIo::from_socket(socket))
-    }
-
-    /// An already connected socket (an accepted one, for example).
+    /// An accepted socket.
     pub fn from_socket(socket: StreamSocket) -> SocketIo {
         SocketIo { socket, reading: None, buffered: Vec::new(), ended: false, writing: None }
     }

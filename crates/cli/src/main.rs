@@ -88,7 +88,7 @@ struct ServeArgs {
     /// OAuth client secret. Or $DESKTOP_MCP_OAUTH_CLIENT_SECRET.
     #[arg(long)]
     oauth_client_secret: Option<String>,
-    /// Comma-separated tool names to disable, e.g. "Shell,Scrape". Or $DESKTOP_MCP_EXCLUDE_TOOLS.
+    /// Comma-separated tool names to disable, e.g. "Shell,Clipboard". Or $DESKTOP_MCP_EXCLUDE_TOOLS.
     #[arg(long)]
     exclude_tools: Option<String>,
     /// Comma-separated opt-in tools to enable, e.g. "OCR". Or $DESKTOP_MCP_INCLUDE_TOOLS.
@@ -302,7 +302,7 @@ fn plan(args: &ServeArgs) -> Result<ServePlan, String> {
 /// The tools this build lists unless excluded; the opt-in ones ([`desktop_mcp_core::ocr::OPT_IN`]) come only when
 /// included.
 #[cfg(not(windows))]
-const TOOLS: &[&str] = &["App", "Batch", "Click", "Clipboard", "Desktop", "Menu", "Move", "Notification", "Open", "Permissions", "RunShortcut", "Scrape", "Scroll", "Shell", "Shortcut", "Snapshot", "Spotlight", "Type", "Wait", "Window"];
+const TOOLS: &[&str] = &["App", "Batch", "Click", "Clipboard", "Desktop", "Menu", "Move", "Notification", "Open", "Permissions", "RunShortcut", "Scroll", "Shell", "Shortcut", "Snapshot", "Spotlight", "Type", "Wait", "Window"];
 
 #[cfg(windows)]
 const TOOLS: &[&str] = desktop_mcp_windows::platform::TOOLS;

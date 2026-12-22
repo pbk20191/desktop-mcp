@@ -6,7 +6,6 @@ use rmcp::service::RequestContext;
 use rmcp::model::{CallToolRequestParams, CallToolResponse, CallToolResult, ClientJsonRpcMessage, ContentBlock, Implementation, JsonRpcMessage, ServerCapabilities, ServerConfig, ServerJsonRpcMessage};
 use rmcp::transport::OneshotTransport;
 use crate::clipboard::{Clipboard, ClipboardWrite};
-use crate::html::Element;
 use crate::open::{Application, Target as OpenTarget};
 use crate::shortcuts::ShortcutRun;
 use crate::spotlight::{Found, Kind as SearchKind, Search};
@@ -15,17 +14,13 @@ use crate::wait::RunningApp;
 use crate::input::{Button, Caret, Event as InputEvent};
 use crate::app::{FrameChange, Mode as AppMode};
 use std::path::Path;
-use crate::io::Stream;
 use crate::shell::{self, Run, ShellMode};
-use std::net::IpAddr;
 use rmcp::{schemars, tool, tool_handler, tool_router, RoleServer, ServerHandler};
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
-
-type Pending<T> = Pin<Box<dyn Future<Output = T>>>;
 
 /// The tools' behaviour, implemented per platform. Lives on the main thread and is not `Send`.
 pub trait Desktop: 'static {
@@ -34,13 +29,6 @@ pub trait Desktop: 'static {
     /// Runs `command` in `mode`'s interpreter with no stdin, killing it (and whatever it started) after
     /// `timeout` or when the future is dropped. `Err` when it cannot start.
     fn shell(&self, command: &str, mode: ShellMode, timeout: Duration) -> Pin<Box<dyn Future<Output = Result<Run, String>>>>;
-    /// The addresses `host` (a name or a numeric address) resolves to, or the resolver's reason for none.
-    fn resolve(&self, host: &str) -> Pin<Box<dyn Future<Output = Result<Vec<IpAddr>, String>>>>;
-    /// A connection to `host`:`port`; with `tls`, over TLS that trusts what the system trusts.
-    fn connect(&self, host: &str, port: u16, tls: bool) -> Pending<Result<Box<dyn Stream>, String>>;
-    /// An HTML page's `html` element, parsed the way a browser would after decoding `body` from `charset` (UTF-8
-    /// when absent or unknown), off the event loop. `None` when nothing could be parsed.
-    fn parse_html(&self, body: Vec<u8>, charset: Option<String>) -> Pin<Box<dyn Future<Output = Option<Element>>>>;
     /// Runs `work` on a background worker, keeping CPU-heavy work off the event loop (whose thread the platform's
     /// frameworks may need).
     fn background(&self, work: Box<dyn FnOnce() + Send>) -> Pin<Box<dyn Future<Output = ()>>>;
@@ -248,11 +236,6 @@ struct ShellArgs {
     mode: ShellMode,
     #[serde(default = "ten")]
     timeout: i64,
-}
-
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-struct ScrapeArgs {
-    url: String,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
@@ -861,15 +844,6 @@ impl Server {
             }
         })
         .await
-    }
-
-    #[tool(
-        name = "Scrape",
-        description = "Fetch content from a URL. Performs a lightweight HTTP request and returns the page content as text.",
-        annotations(title = "Scrape", read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true)
-    )]
-    async fn scrape(&self, Parameters(args): Parameters<ScrapeArgs>, cancellation: CancellationToken) -> CallToolResult {
-        run_tool("Scrape", cancellation, async { crate::scrape::run(self.desktop.as_ref(), &args.url).await.map_err(ToolError) }).await
     }
 
     #[tool(

@@ -96,7 +96,7 @@ fn plan_precedence_command_line_then_environment_then_config() {
     config.server.auth_key = Some("from-config".into());
     config.security.ip_allowlist = vec!["10.0.0.0/8".into()];
     config.tools.exclude = vec!["Shell".into()];
-    let env: HashMap<String, String> = [(ENV_AUTH_KEY.to_string(), "from-env".to_string()), (ENV_EXCLUDE_TOOLS.to_string(), "Scrape,Shell".to_string())].into();
+    let env: HashMap<String, String> = [(ENV_AUTH_KEY.to_string(), "from-env".to_string()), (ENV_EXCLUDE_TOOLS.to_string(), "Open,Shell".to_string())].into();
     let mut cli = CommandLine { port: Some(7000), allow_http: true, ..CommandLine::default() };
     let plan = ServePlan::resolve(&cli, &env, &config).unwrap();
     assert_eq!(plan.transport, "streamable-http");
@@ -104,7 +104,7 @@ fn plan_precedence_command_line_then_environment_then_config() {
     assert_eq!(plan.host, "localhost");
     assert_eq!(plan.auth_key.as_deref(), Some("from-env"));
     assert_eq!(plan.ip_allowlist.iter().map(ToString::to_string).collect::<Vec<_>>(), ["10.0.0.0/8"]);
-    assert_eq!(plan.excluded_tools, ["Shell", "Scrape"]);
+    assert_eq!(plan.excluded_tools, ["Shell", "Open"]);
 
     cli.auth_key = Some("from-cli".into());
     cli.ip_allowlist = Some("192.168.1.5, ::1".into());

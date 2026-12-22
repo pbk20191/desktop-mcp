@@ -1,6 +1,6 @@
 //! Values found by trying them, not given by any API or by the tool contract: pauses that let other apps keep
 //! up, backoffs, and budgets. Kept together so they can be reviewed and retuned in one place; each says where it
-//! came from. (The tool-contract limits, such as Scrape's 20,000 characters, stay with their tools.)
+//! came from. (The tool-contract limits, such as Shell's 20,000 characters, stay with their tools.)
 use std::time::Duration;
 
 /// Synthesised input. From the Python original and the Swift port, where these timings were found to let apps

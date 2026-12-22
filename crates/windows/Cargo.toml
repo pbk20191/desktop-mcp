@@ -17,9 +17,6 @@ windows-future.workspace = true
 windows-core.workspace = true
 base64.workspace = true
 serde_json.workspace = true
-html5ever.workspace = true
-markup5ever_rcdom.workspace = true
-encoding_rs.workspace = true
 schannel.workspace = true
 getrandom.workspace = true
 
@@ -37,10 +34,6 @@ harness = false
 
 [[test]]
 name = "process"
-harness = false
-
-[[test]]
-name = "net"
 harness = false
 
 [target.'cfg(windows)'.dev-dependencies]

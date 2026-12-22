@@ -64,15 +64,14 @@ The HTTP client is hyper over an outbound Network.framework connection (system T
 
 ### Tools
 
-`Shell`, `Scrape`, `Clipboard`, `Open`, `Notification`, `RunShortcut`, `Spotlight`, `Permissions`, and `Wait`
+`Shell`, `Clipboard`, `Open`, `Notification`, `RunShortcut`, `Spotlight`, `Permissions`, and `Wait`
 (a duration, or until an app runs or quits), with the Swift port's descriptions, arguments and wording. Each tool's
 logic is in `core` (`crates/core/src/<tool>.rs`); the macOS side (`crates/macos/src/`) supplies what only the system
 can: child processes (posix_spawn, reaped by a dispatch process source), `NSPasteboard`, `NSWorkspace`,
-`NSXMLDocument` for HTML, `MDQuery`, ImageIO, and the permission checks. Differences from the Swift port:
+`MDQuery`, ImageIO, and the permission checks. Differences from the Swift port:
 
 - Argument errors are rmcp's text (`failed to deserialize parameters: ...`), not the Swift SDK's.
-- `Scrape` truncates at 20,000 Unicode scalars, not grapheme clusters, so a page with combining marks is cut a few
-  characters earlier.
+- `Scrape` is dropped (2026-12-22): fetching web pages is left to the tools made for it.
 - `Clipboard` reports copied files' paths in composed (NFC) form.
 
 The desktop tools are there too (`App`, `Window`, `Menu`, `Snapshot`, `Click`, `Type`, `Scroll`, `Move`,
@@ -151,7 +150,7 @@ Working (`docs/superpowers/specs/2026-11-16-rust-port-windows-design.md`). Windo
 - The core's tools with Windows behind them: `Snapshot` (UI Automation, with `use_vision` an annotated capture),
   `Click`, `Type`, `Scroll`, `Move`, `Shortcut` (`SendInput`; input toward an elevated window is refused), `App`
   (Start menu apps), `Window` (with `displays`), `Wait` (durations, apps, windows, elements), `Shell` (PowerShell 7
-  when installed, else Windows PowerShell 5.1), `Scrape`, `Clipboard` (Win32, on the thread pool), `Notification`
+  when installed, else Windows PowerShell 5.1), `Clipboard` (Win32, on the thread pool), `Notification`
   (toasts under Windows PowerShell's app id), opt-in `OCR` (Windows.Media.Ocr), `Batch` (several of these and the
   Windows-only tools' calls in one).
 - Windows-only tools: `Screenshot` (Windows.Graphics.Capture, no UI tree), `MultiSelect`, `MultiEdit`.
