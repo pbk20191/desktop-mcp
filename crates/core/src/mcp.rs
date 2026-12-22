@@ -493,9 +493,6 @@ enum OcrLevel {
 struct SnapshotArgs {
     #[serde(default)]
     use_vision: bool,
-    // Windows lists it, through its platform text; the core's (macOS) schema leaves it out until macOS has it.
-    #[serde(default)]
-    #[schemars(skip)]
     app: Option<String>,
 }
 
@@ -578,7 +575,7 @@ impl Server {
 
     #[tool(
         name = "Snapshot",
-        description = "Captures complete desktop state including: focused window, open applications, interactive elements (buttons, text fields, links, menus with coordinates), and scrollable areas. Set use_vision=True to include screenshot with numbered annotations on interactive elements. Always call this first to understand the current desktop state before taking actions.",
+        description = "Captures complete desktop state including: focused window, open applications, interactive elements (buttons, text fields, links, menus with coordinates), and scrollable areas. Set use_vision=True to include screenshot with numbered annotations on interactive elements. 'app' (name as shown or in English, or bundle id) lists only that app's elements, a much shorter answer: use it once you know which app you are working in. Call this first to understand the current desktop state before taking actions.",
         annotations(title = "Snapshot", read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
     async fn snapshot(&self, Parameters(args): Parameters<SnapshotArgs>, cancellation: CancellationToken) -> CallToolResult {

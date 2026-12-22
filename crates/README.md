@@ -80,6 +80,10 @@ identifier `mc.spaces.add` (in WindowManager on macOS 27, the Dock before) and o
 it, so it works whatever the language and the keyboard shortcut; the Swift port matches English labels in the Dock
 and posts control+up, which fails on macOS 27.
 
+`Snapshot` takes `app` (the name as shown or in English, or the bundle id): only that app's elements are listed, read
+from every running process it names. A background app's menu bar is left out (it is not on screen), and so are the
+windows of a hidden or minimized app; a line under the coordinate space says so.
+
 `OCR` (Vision) is listed only when included (`--include-tools OCR`, `[tools] include`, `DESKTOP_MCP_INCLUDE_TOOLS`).
 
 `Batch` (both platforms) runs up to 20 calls of the other enabled tools in order, through the server's own router,

@@ -2,6 +2,7 @@
 //! scrollable elements. Everything here blocks on other apps: it runs on libdispatch workers, apps concurrently.
 use crate::apps::{OnScreenWindow, NORMAL_LEVEL};
 use crate::ax::{Element, Value};
+use crate::displays::DisplayInfo;
 use crate::secure_field;
 use crate::tuning::AX_MESSAGING_TIMEOUT;
 use desktop_mcp_core::snapshot::{AppStatus, BoundingBox, Meta, State, TreeNode, TreeState, WindowView};
@@ -315,6 +316,12 @@ fn list(running: &[RunningApp], dialogs: &[Dialog]) -> Vec<WindowView> {
 #[derive(Clone)]
 struct Scan {
     bundle_id: String,
+    /// The process to read, when it is known; else the one `by_bundle_id` picks.
+    pid: Option<i32>,
+    /// Leaves out the menu bar: a background app's is not on screen, and its coordinates are the front app's.
+    skip_menu_bar: bool,
+    /// Leaves out the windows: a hidden or minimized app's are not on screen.
+    skip_windows: bool,
     is_browser: bool,
     desktop_only: bool,
     extras_only: bool,
@@ -852,7 +859,7 @@ fn bundles_with_menu_bar_extras(running: &[RunningApp]) -> Vec<String> {
 /// The nodes of one app; empty when it is not running.
 fn nodes(scan: &Scan, screen: &[OnScreenWindow], running: &[RunningApp]) -> TreeState {
     let mut state = TreeState::default();
-    let Some(pid) = crate::apps::by_bundle_id(&scan.bundle_id) else { return state };
+    let Some(pid) = scan.pid.or_else(|| crate::apps::by_bundle_id(&scan.bundle_id)) else { return state };
     let app = running.iter().find(|a| a.pid == pid).cloned().unwrap_or(RunningApp { pid, bundle_id: Some(scan.bundle_id.clone()), localized: None, english: None, regular: false, accessory: false, hidden: false, active: false });
     // Keep an unresponsive app from stalling the snapshot.
     let element = element(pid);
@@ -875,9 +882,12 @@ fn nodes(scan: &Scan, screen: &[OnScreenWindow], running: &[RunningApp]) -> Tree
     }
     // Menus are scanned even while a dialog is up: AppKit keeps modal-safe items live.
     if !scan.desktop_only {
-        for bar in [&menu_bar, &extras].into_iter().flatten() {
+        for bar in [menu_bar.as_ref().filter(|_| !scan.skip_menu_bar), extras.as_ref()].into_iter().flatten() {
             traverse(bar, &name, &mut state, None, scan.is_browser);
         }
+    }
+    if scan.skip_windows {
+        return state;
     }
     if let Some(d) = dialog(pid, &element, screen) {
         // The window behind a sheet or modal still reports itself enabled, but clicks on it do nothing: only the
@@ -904,19 +914,59 @@ fn nodes(scan: &Scan, screen: &[OnScreenWindow], running: &[RunningApp]) -> Tree
     state
 }
 
+fn whole(bundle_id: &str) -> Scan {
+    Scan { bundle_id: bundle_id.to_string(), pid: None, skip_menu_bar: false, skip_windows: false, is_browser: BROWSERS.contains(&bundle_id), desktop_only: false, extras_only: false, dialog_only: false }
+}
+
+/// Reads the scans concurrently, keeping their order.
+fn read(scans: Vec<Scan>, screen: &[OnScreenWindow], running: &[RunningApp]) -> TreeState {
+    let results = crate::main_loop::concurrent_map(scans, |scan| nodes(&scan, screen, running));
+    let mut state = TreeState::default();
+    for result in results {
+        state.interactive.extend(result.interactive);
+        state.scrollable.extend(result.scrollable);
+    }
+    state
+}
+
+/// The elements of the processes `pids` alone, the frontmost process first; with them the box of the first main
+/// window on screen, and what the caller should know about elements it cannot see or click.
+fn app_tree(pids: &[i32], owner: Option<i32>, running: &[RunningApp], screen: &[OnScreenWindow]) -> (TreeState, Option<BoundingBox>, Vec<String>) {
+    let mut apps: Vec<&RunningApp> = running.iter().filter(|a| pids.contains(&a.pid)).collect();
+    apps.sort_by_key(|a| screen.iter().position(|w| w.pid == a.pid && w.is_application()).unwrap_or(usize::MAX));
+    let front = OnScreenWindow::frontmost_pid(screen).or(owner);
+    let (mut scans, mut window, mut off_screen) = (Vec::new(), None, false);
+    for app in &apps {
+        let element = element(app.pid);
+        element.set_bool("AXEnhancedUserInterface", true);
+        let skip_windows = matches!(status(app, &element), AppStatus::Hidden | AppStatus::Minimized);
+        off_screen |= skip_windows;
+        if !skip_windows && window.is_none() {
+            window = child(&element, "AXMainWindow").and_then(|w| rect(&w)).map(bbox);
+        }
+        scans.push(Scan { pid: Some(app.pid), skip_menu_bar: owner != Some(app.pid), skip_windows, ..whole(app.bundle_id.as_deref().unwrap_or_default()) });
+    }
+    let mut notes = Vec::new();
+    if off_screen && window.is_none() {
+        notes.push("The app is hidden or its windows are minimized, so none of their elements are listed; App switch brings it to the front.".to_string());
+    } else if window.is_some() && !apps.iter().any(|a| front == Some(a.pid)) {
+        notes.push("The app is not in front: another window may cover its elements, and its menu bar is not listed; App switch brings it to the front.".to_string());
+    }
+    (read(scans, screen, running), window, notes)
+}
+
 fn tree(active: Option<&WindowView>, running: &[RunningApp], screen: &[OnScreenWindow], dialogs: &[Dialog]) -> TreeState {
     // Ordered: the active app first, so its elements get the lowest ids.
     let mut scans: Vec<Scan> = Vec::new();
-    let scan = |bundle_id: &str| Scan { bundle_id: bundle_id.to_string(), is_browser: BROWSERS.contains(&bundle_id), desktop_only: false, extras_only: false, dialog_only: false };
     if let Some(active) = active {
         if let Some(pid) = crate::apps::by_bundle_id(&active.bundle_id) {
             Element::application(pid).set_bool("AXEnhancedUserInterface", true);
         }
-        scans.push(scan(&active.bundle_id));
+        scans.push(whole(&active.bundle_id));
     }
     for bundle_id in SYSTEM_UI {
         if !scans.iter().any(|s| s.bundle_id == *bundle_id) && running.iter().any(|a| a.bundle_id.as_deref() == Some(*bundle_id)) {
-            scans.push(scan(bundle_id));
+            scans.push(whole(bundle_id));
         }
     }
     let fully: Vec<String> = scans.iter().map(|s| s.bundle_id.clone()).collect();
@@ -925,7 +975,7 @@ fn tree(active: Option<&WindowView>, running: &[RunningApp], screen: &[OnScreenW
             return;
         }
         if !scans.iter().any(|s| s.bundle_id == bundle_id) {
-            scans.push(scan(bundle_id));
+            scans.push(whole(bundle_id));
         }
         apply(scans.iter_mut().find(|s| s.bundle_id == bundle_id).expect("just added"));
     };
@@ -944,25 +994,23 @@ fn tree(active: Option<&WindowView>, running: &[RunningApp], screen: &[OnScreenW
             narrow(&mut scans, &bundle_id, &|s| s.dialog_only = true);
         }
     }
-    let results = crate::main_loop::concurrent_map(scans, |scan| nodes(&scan, screen, running));
-    let mut state = TreeState::default();
-    for result in results {
-        state.interactive.extend(result.interactive);
-        state.scrollable.extend(result.scrollable);
-    }
-    state
+    read(scans, screen, running)
 }
 
 fn format_scale(value: f64) -> String {
     if value == value.round() { (value as i64).to_string() } else { value.to_string() }
 }
 
-/// How Click and Move coordinates relate to the display the active window is on.
-fn coordinate_space(active: Option<&WindowView>) -> String {
-    let display = active.filter(|a| a.bounding_box != BoundingBox::default()).and_then(|a| {
-        let b = a.bounding_box;
-        crate::displays::containing((b.left + b.right) as f64 / 2.0, (b.top + b.bottom) as f64 / 2.0)
-    });
+/// The display with the centre of `window`.
+fn display_of(window: BoundingBox) -> Option<DisplayInfo> {
+    if window == BoundingBox::default() {
+        return None;
+    }
+    crate::displays::containing((window.left + window.right) as f64 / 2.0, (window.top + window.bottom) as f64 / 2.0)
+}
+
+/// How Click and Move coordinates relate to the display the snapshot's window is on.
+fn coordinate_space(display: Option<&DisplayInfo>) -> String {
     match display {
         Some(d) => format!(
             "macOS logical points; active display origin ({},{}), size {}x{}, backing scale {}x",
@@ -972,15 +1020,20 @@ fn coordinate_space(active: Option<&WindowView>) -> String {
     }
 }
 
-/// The desktop's state for Snapshot, without the screenshot. Blocks on other apps: call it off the main thread,
-/// with the menu bar owner read on the main thread.
-pub fn state(owner: Option<i32>) -> State {
+/// The desktop's state for Snapshot, without the screenshot, and the display it is about: the one the active window
+/// is on. With `pids`, only the elements of those processes, and the display their window is on when they show one.
+/// Blocks on other apps: call it off the main thread, with the menu bar owner read on the main thread.
+pub fn state(owner: Option<i32>, pids: Option<&[i32]>) -> (State, Option<DisplayInfo>) {
     let trusted = crate::ax::trusted();
     let running = running();
     let screen = OnScreenWindow::all();
     let active = foreground(owner, &running, &screen);
     let dialogs = all_dialogs(&screen);
     let windows = list(&running, &dialogs);
-    let tree = tree(active.as_ref(), &running, &screen, &dialogs);
-    State { coordinate_space: coordinate_space(active.as_ref()), active, windows, tree, trusted, screenshot: None, notes: Vec::new(), screenshot_hint: None }
+    let (tree, window, notes) = match pids {
+        Some(pids) => app_tree(pids, owner, &running, &screen),
+        None => (tree(active.as_ref(), &running, &screen, &dialogs), None, Vec::new()),
+    };
+    let display = window.and_then(display_of).or_else(|| active.as_ref().and_then(|a| display_of(a.bounding_box)));
+    (State { coordinate_space: coordinate_space(display.as_ref()), active, windows, tree, trusted, screenshot: None, notes, screenshot_hint: None }, display)
 }

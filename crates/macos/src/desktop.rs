@@ -170,18 +170,19 @@ impl Desktop for MacDesktop {
     }
 
     fn snapshot(&self, use_vision: bool, app: Option<String>) -> Pin<Box<dyn Future<Output = Result<desktop_mcp_core::snapshot::State, String>>>> {
-        if app.is_some() {
-            return Box::pin(async { Err("'app' is not supported on macOS yet; call Snapshot without it.".to_string()) });
+        // The running apps and the menu bar owner are read here, on the main thread; everything else on workers.
+        let pids = app.as_deref().map(|app| crate::element::pids(Some(app), None));
+        if pids.as_ref().is_some_and(Vec::is_empty) {
+            return Box::pin(async move { Err(format!("Application '{}' not found.", app.unwrap_or_default())) });
         }
-        // The menu bar owner is read here, on the main thread; everything else on workers.
         let owner = crate::menu::menu_bar_owner();
         Box::pin(async move {
-            let mut state = crate::main_loop::offload(move || crate::snapshot::state(owner)).await;
+            let (mut state, display) = crate::main_loop::offload(move || crate::snapshot::state(owner, pids.as_deref())).await;
             if use_vision {
                 crate::screenshot::ensure_permission();
-                // Scaled from the Retina capture to the active display's points, so image and Click coordinates
+                // Scaled from the Retina capture to that display's points, so image and Click coordinates
                 // agree.
-                let scale = state.active.as_ref().map(|a| a.bounding_box).and_then(|b| crate::displays::containing((b.left + b.right) as f64 / 2.0, (b.top + b.bottom) as f64 / 2.0)).map_or(1.0, |d| (1.0 / d.scale).min(1.0));
+                let scale = display.map_or(1.0, |d| (1.0 / d.scale).min(1.0));
                 state.screenshot = crate::screenshot::annotated(state.tree.interactive.clone(), scale).await;
             }
             Ok(state)
