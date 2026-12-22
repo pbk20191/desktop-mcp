@@ -108,7 +108,7 @@ fn the_live_desktop_walks_within_its_deadline() {
     let _ = unsafe { windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let started = std::time::Instant::now();
     let windows = desktop_mcp_windows::windows_list::top_windows();
-    let walk = desktop_mcp_windows::tree::walk(&windows, &Limits::default());
+    let walk = desktop_mcp_windows::tree::walk(&windows, &Limits::default(), None);
     println!("{} windows, {} interactive, {} scrollable, stopped early: {}, {:?}", walk.windows.len(), walk.tree.interactive.len(), walk.tree.scrollable.len(), walk.stopped_early, started.elapsed());
     assert!(started.elapsed() < Duration::from_secs(6));
 }

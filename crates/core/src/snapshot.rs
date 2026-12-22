@@ -215,8 +215,8 @@ pub fn text(state: &State, use_vision: bool) -> String {
 }
 
 /// The tool's answer: the text, then the screenshot when there is one. The text is formatted off the event loop.
-pub async fn run(desktop: &dyn Desktop, use_vision: bool) -> Vec<rmcp::model::ContentBlock> {
-    let state = desktop.snapshot(use_vision).await;
+pub async fn run(desktop: &dyn Desktop, use_vision: bool, app: Option<String>) -> Result<Vec<rmcp::model::ContentBlock>, String> {
+    let state = desktop.snapshot(use_vision, app).await?;
     let (text, image) = crate::mcp::off_loop(desktop, move || {
         use base64::Engine;
         (text(&state, use_vision), state.screenshot.as_ref().map(|png| base64::engine::general_purpose::STANDARD.encode(png)))
@@ -226,5 +226,5 @@ pub async fn run(desktop: &dyn Desktop, use_vision: bool) -> Vec<rmcp::model::Co
     if let (true, Some(image)) = (use_vision, image) {
         content.push(rmcp::model::ContentBlock::image(image, "image/png"));
     }
-    content
+    Ok(content)
 }

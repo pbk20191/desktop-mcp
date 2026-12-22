@@ -8,6 +8,8 @@ pub const TOOLS: &[&str] = &[
     "App", "Batch", "Click", "Clipboard", "Move", "MultiEdit", "MultiSelect", "Notification", "Scrape", "Screenshot", "Scroll", "Shell", "Shortcut", "Snapshot", "Type", "Wait", "Window",
 ];
 
+const SNAPSHOT: &str = "Captures complete desktop state including: focused window, open applications, interactive elements (buttons, text fields, links, menus with coordinates), and scrollable areas. Set use_vision=True to include screenshot with numbered annotations on interactive elements. 'app' (application name or executable) lists only that app's elements, a much shorter answer: use it once you know which app you are working in. Call this first to understand the current desktop state before taking actions.";
+
 const SHORTCUT: &str = "Executes keyboard shortcuts using key combinations separated by +. Examples: \"ctrl+c\" (copy), \"ctrl+v\" (paste), \"alt+tab\" (switch windows), \"win+r\" (Run), \"ctrl+shift+esc\" (Task Manager). Modifiers: ctrl, shift, alt, win.";
 
 const APP: &str = "Manages Windows applications with six modes: 'launch' (opens an app by its Start menu name, its executable's name such as notepad or calc, or an executable's full path, and brings its window to the front), 'resize' (adjusts the focused window's size), 'move' (repositions the focused window), 'switch' (brings the named app's window to the front), 'quit' (asks every window of that app to close; the app may ask to save), 'force_quit' (ends its processes without asking). 'name' is the app's name, executable or Start menu name. Quit never targets desktop-mcp itself or the Windows shell.";
@@ -35,6 +37,10 @@ impl Platform for WindowsPlatform {
         match tool {
             "Shell" => Some(crate::shell::text()),
             "Notification" => Some(crate::notification::text()),
+            "Snapshot" => Some(ToolText {
+                description: Some(SNAPSHOT),
+                schema_patches: vec![("/properties", serde_json::json!({"app": {"type": ["string", "null"]}, "use_vision": {"type": "boolean", "default": false}}))],
+            }),
             "Window" => described(WINDOW),
             "Wait" => described(WAIT),
             "OCR" => described(OCR),

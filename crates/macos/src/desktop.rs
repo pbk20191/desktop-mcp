@@ -188,7 +188,10 @@ impl Desktop for MacDesktop {
         Box::pin(crate::main_loop::offload(move || crate::menu::answer(app.as_deref(), owner, request)))
     }
 
-    fn snapshot(&self, use_vision: bool) -> Pin<Box<dyn Future<Output = desktop_mcp_core::snapshot::State>>> {
+    fn snapshot(&self, use_vision: bool, app: Option<String>) -> Pin<Box<dyn Future<Output = Result<desktop_mcp_core::snapshot::State, String>>>> {
+        if app.is_some() {
+            return Box::pin(async { Err("'app' is not supported on macOS yet; call Snapshot without it.".to_string()) });
+        }
         // The menu bar owner is read here, on the main thread; everything else on workers.
         let owner = crate::menu::menu_bar_owner();
         Box::pin(async move {
@@ -200,7 +203,7 @@ impl Desktop for MacDesktop {
                 let scale = state.active.as_ref().map(|a| a.bounding_box).and_then(|b| crate::displays::containing((b.left + b.right) as f64 / 2.0, (b.top + b.bottom) as f64 / 2.0)).map_or(1.0, |d| (1.0 / d.scale).min(1.0));
                 state.screenshot = crate::screenshot::annotated(state.tree.interactive.clone(), scale).await;
             }
-            state
+            Ok(state)
         })
     }
 

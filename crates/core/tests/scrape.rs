@@ -67,7 +67,7 @@ impl Desktop for FakeWeb {
     fn create_space(&self, _open_delay: f64, _close_after: bool) -> Pin<Box<dyn Future<Output = String> + '_>> {
         unreachable!()
     }
-    fn snapshot(&self, _use_vision: bool) -> Pin<Box<dyn Future<Output = desktop_mcp_core::snapshot::State>>> {
+    fn snapshot(&self, _use_vision: bool, _app: Option<String>) -> Pin<Box<dyn Future<Output = Result<desktop_mcp_core::snapshot::State, String>>>> {
         unreachable!()
     }
     fn read_text(&self, _request: desktop_mcp_core::ocr::Request) -> Pin<Box<dyn Future<Output = Result<Vec<desktop_mcp_core::ocr::TextLine>, String>>>> {

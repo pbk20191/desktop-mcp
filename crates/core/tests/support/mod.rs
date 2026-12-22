@@ -108,9 +108,9 @@ impl Desktop for FakeDesktop {
     fn create_space(&self, _open_delay: f64, _close_after: bool) -> Pin<Box<dyn Future<Output = String> + '_>> {
         Box::pin(async { "Created new desktop space.".to_string() })
     }
-    fn snapshot(&self, _use_vision: bool) -> Pin<Box<dyn Future<Output = desktop_mcp_core::snapshot::State>>> {
+    fn snapshot(&self, _use_vision: bool, _app: Option<String>) -> Pin<Box<dyn Future<Output = Result<desktop_mcp_core::snapshot::State, String>>>> {
         let state = self.snapshot_state.borrow().clone();
-        Box::pin(async move { state })
+        Box::pin(async move { Ok(state) })
     }
     fn read_text(&self, _request: desktop_mcp_core::ocr::Request) -> Pin<Box<dyn Future<Output = Result<Vec<desktop_mcp_core::ocr::TextLine>, String>>>> {
         Box::pin(async { Ok(vec![]) })

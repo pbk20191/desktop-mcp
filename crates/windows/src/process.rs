@@ -40,6 +40,8 @@ use windows::Win32::System::IO::{CancelIoEx, OVERLAPPED};
 /// How long output is still read after the process exits, when something it started holds the pipes.
 const GRACE: Duration = Duration::from_millis(200);
 const READ_SIZE: usize = 64 * 1024;
+/// The most kept of each output stream; the rest is read and dropped, so the child never blocks on a full pipe.
+const MAX_OUTPUT_BYTES: usize = 10 * 1024 * 1024;
 
 pub struct Spawn<'a> {
     pub program: &'a Path,
@@ -203,14 +205,16 @@ impl Pipe {
         receiver.await.ok()
     }
 
-    /// Appends to `into` until the pipe closes.
+    /// Appends to `into`, up to `MAX_OUTPUT_BYTES`, until the pipe closes.
     async fn read_to_end(&self, into: &RefCell<Vec<u8>>) {
         loop {
             let Some((result, bytes, buffer)) = self.transfer(vec![0; READ_SIZE], false).await else { return };
             if result != 0 || bytes == 0 {
                 return;
             }
-            into.borrow_mut().extend_from_slice(&buffer[..bytes]);
+            let mut into = into.borrow_mut();
+            let room = MAX_OUTPUT_BYTES.saturating_sub(into.len());
+            into.extend_from_slice(&buffer[..bytes.min(room)]);
         }
     }
 
@@ -414,6 +418,13 @@ pub async fn run(spawn: Spawn<'_>, timeout: Duration) -> Result<Run, String> {
             let _ = GetExitCodeProcess(HANDLE(child.process.as_raw_handle()), &mut status);
         }
     }
-    let text = |bytes: &Rc<RefCell<Vec<u8>>>| String::from_utf8_lossy(&bytes.borrow()).into_owned();
+    let text = |bytes: &Rc<RefCell<Vec<u8>>>| {
+        let bytes = bytes.borrow();
+        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        if bytes.len() >= MAX_OUTPUT_BYTES {
+            text += &format!("\n...[output truncated at {MAX_OUTPUT_BYTES} bytes]");
+        }
+        text
+    };
     Ok(Run { stdout: text(&stdout), stderr: text(&stderr), status: status as i32, timed_out })
 }

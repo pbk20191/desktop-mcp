@@ -59,6 +59,11 @@ unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
     true.into()
 }
 
+/// A Chromium window (Chrome, Edge, Electron apps), by its class.
+pub fn is_chromium(hwnd: isize) -> bool {
+    class_name(HWND(hwnd as *mut _)).starts_with("Chrome_WidgetWin_")
+}
+
 fn class_name(hwnd: HWND) -> String {
     let mut buffer = [0u16; 256];
     let length = unsafe { GetClassNameW(hwnd, &mut buffer) } as usize;
@@ -180,6 +185,12 @@ pub fn app_windows<'a>(app: &str, windows: &'a [TopWindow]) -> Vec<&'a TopWindow
     crate::apps::windows_of(app, windows)
 }
 
+/// The processes of the app `app` names, front window first. Not by an unresolved UWP frame: its process frames every
+/// UWP app. Blocking.
+pub fn app_processes(app: &str, windows: &[TopWindow]) -> Vec<u32> {
+    app_windows(app, windows).into_iter().filter(|window| !window.is_unresolved_frame()).map(|window| window.pid).collect()
+}
+
 /// The windows an element search walks: those of `app`'s process (else of the focused window's), not minimized.
 /// Blocks on other apps: call it on the pool.
 pub fn element_windows(app: Option<&str>) -> Vec<TopWindow> {
@@ -188,8 +199,7 @@ pub fn element_windows(app: Option<&str>) -> Vec<TopWindow> {
         None => top_windows(),
     };
     let owner = match app {
-        // Not by an unresolved UWP frame: its process frames every UWP app.
-        Some(app) => app_windows(app, &windows).into_iter().find(|window| !window.is_unresolved_frame()).map(|window| window.pid),
+        Some(app) => app_processes(app, &windows).first().copied(),
         None => windows.iter().find(|window| window.focused).map(|window| window.pid),
     };
     windows.into_iter().filter(|window| Some(window.pid) == owner && !window.minimized).collect()

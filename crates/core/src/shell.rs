@@ -6,6 +6,9 @@ use rmcp::schemars;
 /// Caps every timeout; `0` lifts the cap.
 pub const MAX_TIMEOUT_ENV: &str = "DESKTOP_MCP_MAX_TIMEOUT";
 const DEFAULT_MAX_TIMEOUT: i64 = 240;
+/// The most characters of output the model is given: the first and the last half, since a command's errors and
+/// summary come last.
+pub const OUTPUT_LIMIT: usize = 20_000;
 
 // What runs the command; the platform picks the interpreter for each. (A plain comment: a doc comment would
 // reach the schema the model reads.)
@@ -45,6 +48,18 @@ pub fn combine(stdout: &str, stderr: &str) -> String {
     if stdout.is_empty() { stderr.to_string() } else { stdout.to_string() }
 }
 
+/// `text` within [`OUTPUT_LIMIT`], its middle left out when it is longer.
+fn shorten(text: &str) -> String {
+    let count = text.chars().count();
+    if count <= OUTPUT_LIMIT {
+        return text.to_string();
+    }
+    let half = OUTPUT_LIMIT / 2;
+    let at = |chars: usize| text.char_indices().nth(chars).map_or(text.len(), |(index, _)| index);
+    let (head, tail) = (&text[..at(half)], &text[at(count - half)..]);
+    format!("{head}\n...[{} characters left out; write the output to a file and read the part you need]...\n{tail}", count - 2 * half)
+}
+
 /// The output and status the model sees. `requested` is the caller's timeout, `timeout` the capped one.
 pub fn report(run: Result<Run, String>, requested: i64, timeout: i64) -> (String, i32) {
     let run = match run {
@@ -53,7 +68,7 @@ pub fn report(run: Result<Run, String>, requested: i64, timeout: i64) -> (String
     };
     let combined = combine(&run.stdout, &run.stderr);
     if !run.timed_out {
-        return (combined.trim().to_string(), run.status);
+        return (shorten(combined.trim()), run.status);
     }
     let mut message = format!("Command timed out after {timeout} seconds");
     if requested > timeout {
@@ -61,7 +76,7 @@ pub fn report(run: Result<Run, String>, requested: i64, timeout: i64) -> (String
     }
     if !combined.trim().is_empty() {
         message += "\n--- partial output before timeout ---\n";
-        message += combined.trim_end_matches('\n');
+        message += &shorten(combined.trim_end_matches('\n'));
     }
     (message, -1)
 }

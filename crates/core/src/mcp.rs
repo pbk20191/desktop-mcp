@@ -101,8 +101,9 @@ pub trait Desktop: 'static {
     /// An element of `app` (or of the app owning the menu bar) whose role is `role` exactly and whose title,
     /// description or value contains `title`, ignoring case; an exact match is preferred. `None` when there is
     /// none, or when `deadline` passes first.
-    /// The desktop's state for Snapshot; with `use_vision`, an annotated screenshot too.
-    fn snapshot(&self, use_vision: bool) -> Pin<Box<dyn Future<Output = crate::snapshot::State>>>;
+    /// The desktop's state for Snapshot; with `use_vision`, an annotated screenshot too; with `app`, the elements of
+    /// that app's windows only. Fails when `app` names no app.
+    fn snapshot(&self, use_vision: bool, app: Option<String>) -> Pin<Box<dyn Future<Output = Result<crate::snapshot::State, String>>>>;
     /// Creates a desktop Space (Mission Control), waiting `open_delay` seconds for it to open; says how it went.
     fn create_space(&self, open_delay: f64, close_after: bool) -> Pin<Box<dyn Future<Output = String> + '_>>;
     /// The text lines in `request`'s region (default the focused window, else the main display), in screen
@@ -509,6 +510,10 @@ enum OcrLevel {
 struct SnapshotArgs {
     #[serde(default)]
     use_vision: bool,
+    // Windows lists it, through its platform text; the core's (macOS) schema leaves it out until macOS has it.
+    #[serde(default)]
+    #[schemars(skip)]
+    app: Option<String>,
 }
 
 fn yes() -> bool {
@@ -594,7 +599,7 @@ impl Server {
         annotations(title = "Snapshot", read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
     async fn snapshot(&self, Parameters(args): Parameters<SnapshotArgs>, cancellation: CancellationToken) -> CallToolResult {
-        run_tool("Snapshot", cancellation, async move { Ok(crate::snapshot::run(self.desktop.as_ref(), args.use_vision).await) }).await
+        run_tool("Snapshot", cancellation, async move { crate::snapshot::run(self.desktop.as_ref(), args.use_vision, args.app).await.map_err(ToolError) }).await
     }
 
     #[tool(

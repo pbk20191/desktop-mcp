@@ -3,7 +3,8 @@
 //! [`TreeSource`], UI Automation in use (`crate::uia`) or a synthetic one in tests.
 use crate::windows_list::TopWindow;
 use desktop_mcp_core::snapshot::{AppStatus, BoundingBox, Meta, TreeNode, TreeState, WindowView};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, SendMessageTimeoutW, WindowFromPoint, GA_ROOT, SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_NULL};
@@ -157,6 +158,8 @@ pub struct WindowWalk {
     pub stopped_early: bool,
     /// Elements read.
     pub read: usize,
+    /// A document with something in it was read: a Chromium window's page is there.
+    pub page: bool,
 }
 
 /// The part of `rect` inside `window`; `None` when nothing of it is (an element scrolled out of view).
@@ -203,15 +206,16 @@ pub fn walk_window<S: TreeSource>(source: &S, window_name: &str, browser: bool, 
             interactive.extend(node(&ElementProps { name: fallback_name(&element), ..element.clone() }, window_name, window, Vec::new()).map(|found| (path.clone(), found)));
         }
         if class.scrollable {
-            let metadata = vec![
-                ("horizontal_scrollable".to_string(), Meta::Bool(element.horizontally_scrollable)),
-                ("horizontal_scroll_percent".to_string(), Meta::Float(if element.horizontally_scrollable { (element.horizontal_percent * 100.0).round() / 100.0 } else { 0.0 })),
-                ("vertical_scrollable".to_string(), Meta::Bool(true)),
-                ("vertical_scroll_percent".to_string(), Meta::Float((element.vertical_percent * 100.0).round() / 100.0)),
-            ];
+            // Only what scrolls vertically is listed; how far it scrolls sideways is said when it does.
+            let mut metadata = vec![("vertical_percent".to_string(), Meta::Int(element.vertical_percent.round() as i64))];
+            if element.horizontally_scrollable {
+                metadata.push(("horizontal_percent".to_string(), Meta::Int(element.horizontal_percent.round() as i64)));
+            }
             scrollable.extend(node(&ElementProps { name: fallback_name(&element), ..element.clone() }, window_name, window, metadata).map(|found| (path.clone(), found)));
         }
-        frontier.add_children(&path, source.children(&current, limits.children_per_parent));
+        let children = source.children(&current, limits.children_per_parent);
+        walk.page |= element.control_type == "Document" && !children.is_empty();
+        frontier.add_children(&path, children);
     }
     walk.interactive = in_document_order(interactive);
     walk.scrollable = in_document_order(scrollable);
@@ -257,18 +261,64 @@ pub struct Walk {
     pub stopped_early: bool,
 }
 
+/// How long an Electron window's page is waited for, and between looks.
+const PAGE_WAIT: Duration = Duration::from_millis(500);
+const PAGE_LOOK: Duration = Duration::from_millis(50);
+/// How long a process seen for the first time is looked at even when it shows a page.
+const FIRST_LOOKS: Duration = Duration::from_millis(200);
+
+/// The Electron processes whose page has been waited for once.
+static ASKED: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
+
+/// One window's elements within `limits`; `None` when UI Automation cannot reach it.
+fn read_window(window: &TopWindow, limits: &Limits) -> Option<WindowWalk> {
+    // The whole tree in one call, read depth first; else (too big or too slow for one call) element by element,
+    // breadth first, as far as the budget goes.
+    let (source, order) = match crate::uia::WindowTree::prefetched(window.hwnd) {
+        Some(source) => (source, Order::DepthFirst),
+        None => (crate::uia::WindowTree::new(window.hwnd)?, Order::BreadthFirst),
+    };
+    let f = window.frame;
+    Some(walk_window(&source, &window.title, is_browser(&window.exe), (f.x, f.y, f.x + f.width, f.y + f.height), limits, order))
+}
+
+/// [`read_window`], waiting for the page of an Electron app's window, which is the app's whole interface. Not for a
+/// browser's: web pages are left to the tools made for them (owner, 2026-12-22). Chromium builds a page's tree only
+/// once UI Automation has asked for it, so the first read finds the window's own buttons and no page: VS Code gave 14
+/// elements, then 167 some 90 ms later (2026-12-22). Read again until the page is there and has stopped growing. The
+/// first time a process is seen, a page that is there may still be a shell around one that is not (Claude's), so it
+/// is looked at for [`FIRST_LOOKS`] all the same.
+fn read_app_window(window: &TopWindow, limits: &Limits) -> Option<WindowWalk> {
+    let started = Instant::now();
+    let mut walked = read_window(window, limits)?;
+    if is_browser(&window.exe) || !crate::windows_list::is_chromium(window.hwnd) {
+        return Some(walked);
+    }
+    let first = ASKED.lock().unwrap().insert(window.pid);
+    let mut growing = false;
+    let wait = PAGE_WAIT.min(limits.deadline);
+    while (growing || !walked.page || first && started.elapsed() < FIRST_LOOKS) && !walked.stopped_early && started.elapsed() < wait {
+        std::thread::sleep(PAGE_LOOK);
+        let limits = Limits { deadline: limits.deadline.saturating_sub(started.elapsed()), ..*limits };
+        let Some(again) = read_window(window, &limits) else { break };
+        growing = again.read > walked.read;
+        walked = again;
+    }
+    Some(walked)
+}
+
 /// Lists `windows` (the applications') and walks every shown top-level window (owned dialogs, menus and popups
 /// too) that is not minimized and answers, front to back, sharing one budget; an element another window covers is
 /// left out (its window stays listed). The focused window is the foreground window's root, application window or
-/// not. Blocking: on the pool.
-pub fn walk(windows: &[TopWindow], limits: &Limits) -> Walk {
+/// not. With `only`, the windows of those processes alone are walked. Blocking: on the pool.
+pub fn walk(windows: &[TopWindow], limits: &Limits, only: Option<&[u32]>) -> Walk {
     let started = Instant::now();
     let shown = crate::windows_list::shown_windows();
     let foreground = crate::windows_list::foreground_root();
     let active = shown.iter().chain(windows).find(|window| Some(window.hwnd) == foreground).map(|window| WindowView { status: AppStatus::Active, ..view(window) });
     let mut result = Walk { windows: windows.iter().map(view).collect(), active, ..Walk::default() };
     let mut remaining = *limits;
-    for window in shown.iter().filter(|window| !window.minimized) {
+    for window in shown.iter().filter(|window| !window.minimized && only.is_none_or(|only| only.contains(&window.pid))) {
         if remaining.elements == 0 || started.elapsed() > limits.deadline {
             result.stopped_early = true;
             break;
@@ -276,18 +326,10 @@ pub fn walk(windows: &[TopWindow], limits: &Limits) -> Walk {
         if !answers(window.hwnd) {
             continue;
         }
-        // The whole tree in one call, read depth first; else (too big or too slow for one call) element by element,
-        // breadth first, as far as the budget goes.
-        let (source, order) = match crate::uia::WindowTree::prefetched(window.hwnd) {
-            Some(source) => (source, Order::DepthFirst),
-            None => match crate::uia::WindowTree::new(window.hwnd) {
-                Some(source) => (source, Order::BreadthFirst),
-                None => continue,
-            },
-        };
-        let f = window.frame;
         remaining.deadline = limits.deadline.saturating_sub(started.elapsed());
-        let walked = walk_window(&source, &window.title, is_browser(&window.exe), (f.x, f.y, f.x + f.width, f.y + f.height), &remaining, order);
+        // Only an application window has a page to wait for: an Electron menu or tooltip has none.
+        let application = windows.iter().any(|listed| listed.hwnd == window.hwnd);
+        let Some(walked) = (if application { read_app_window(window, &remaining) } else { read_window(window, &remaining) }) else { continue };
         remaining.elements = remaining.elements.saturating_sub(walked.read);
         // An element whose centre (where Click lands) another window covers is not listed.
         let visible = |element: &TreeNode| shows(window.hwnd, element.bounding_box.center());

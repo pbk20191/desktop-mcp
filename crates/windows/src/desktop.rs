@@ -320,17 +320,27 @@ impl Desktop for WindowsDesktop {
     }
 
     /// Windows and their UI Automation elements, read on the pool; with `use_vision`, the focused window's display
-    /// captured with the interactive elements numbered on it.
-    fn snapshot(&self, use_vision: bool) -> Pending<desktop_mcp_core::snapshot::State> {
+    /// captured with the interactive elements numbered on it. With `app`, that app's elements and display.
+    fn snapshot(&self, use_vision: bool, app: Option<String>) -> Pending<Result<desktop_mcp_core::snapshot::State, String>> {
         Box::pin(async move {
-            let (walk, displays, desktop) = pool::offload(|| {
-                let windows = crate::windows_list::top_windows();
-                (crate::tree::walk(&windows, &crate::tree::Limits::default()), crate::displays::displays(), crate::virtual_desktops::current_desktop_line())
+            let (walk, app_window, displays, desktop) = pool::offload(move || {
+                use crate::windows_list::{app_processes, top_windows, top_windows_for};
+                let windows = app.as_deref().map_or_else(top_windows, top_windows_for);
+                let processes = app.as_deref().map(|app| app_processes(app, &windows));
+                if processes.as_ref().is_some_and(Vec::is_empty) {
+                    return Err(format!("Application '{}' has no open window.", app.unwrap_or_default()));
+                }
+                let app_window = processes.as_ref().map(|processes| windows.iter().find(|window| !window.minimized && processes.contains(&window.pid)).map(|window| window.frame));
+                let walk = crate::tree::walk(&windows, &crate::tree::Limits::default(), processes.as_deref());
+                Ok((walk, app_window, crate::displays::displays(), crate::virtual_desktops::current_desktop_line()))
             })
-            .await;
+            .await?;
             let mut notes: Vec<String> = desktop.into_iter().collect();
             if walk.stopped_early {
-                notes.push("The element list was cut short (too many elements or too slow to read); Window list narrows it to one app.".to_string());
+                notes.push("The element list was cut short (too many elements or too slow to read); 'app' reads one app's windows only.".to_string());
+            }
+            if app_window.is_some_and(|window| window.is_none()) {
+                notes.push("The app's windows are minimized, so none of its elements are listed; App switch brings it to the front.".to_string());
             }
             let mut state = desktop_mcp_core::snapshot::State {
                 active: walk.active.clone(),
@@ -343,10 +353,10 @@ impl Desktop for WindowsDesktop {
                 screenshot_hint: None,
             };
             if use_vision {
-                let focused = walk.active.as_ref().map(|view| {
+                let focused = app_window.flatten().or_else(|| walk.active.as_ref().map(|view| {
                     let b = &view.bounding_box;
                     desktop_mcp_core::window::Frame::new(b.left as f64, b.top as f64, b.width as f64, b.height as f64)
-                });
+                }));
                 let display = focused.and_then(|frame| crate::ocr::display_of(&displays, frame)).or_else(|| displays.iter().find(|display| display.main)).cloned();
                 let shot = match display {
                     Some(display) => crate::capture::capture_display(&display).await,
@@ -368,7 +378,7 @@ impl Desktop for WindowsDesktop {
                     }
                 }
             }
-            state
+            Ok(state)
         })
     }
 
