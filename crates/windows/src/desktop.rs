@@ -150,6 +150,10 @@ impl Desktop for WindowsDesktop {
         Box::pin(pool::offload(move || crate::uia::is_password_at(x as i32, y as i32)))
     }
 
+    fn typing_refusal(&self, x: i64, y: i64) -> Pending<Option<String>> {
+        Box::pin(pool::offload(move || crate::uia::typing_refusal(x as i32, y as i32)))
+    }
+
     fn input_refusal(&self, at: Option<(i64, i64)>) -> Option<String> {
         crate::integrity::input_blocked_at(at.map(|(x, y)| (x as i32, y as i32))).then(|| crate::integrity::refusal(at))
     }

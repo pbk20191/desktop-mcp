@@ -581,6 +581,44 @@ impl TreeSource for WindowTree {
     }
 }
 
+/// How long a clicked field may take to get the focus.
+const FOCUS_WAIT: Duration = Duration::from_millis(300);
+/// How far above the element at a point its field is looked for: Chromium gives the text in it.
+const FIELD_ANCESTORS: usize = 3;
+
+/// Why text typed after a click at (x, y) would not go into the field there. A disabled one leaves the focus where it
+/// was: in WinForms and WPF the text went into the field used before, and with `clear` replaced what that held
+/// (2026-12-23). `None` where no field is, and when UI Automation does not tell.
+pub fn typing_refusal(x: i32, y: i32) -> Option<String> {
+    let automation = automation()?;
+    let is_field = |element: &IUIAutomationElement| unsafe { element.CurrentControlType() }.is_ok_and(|kind| kind == windows::Win32::UI::Accessibility::UIA_EditControlTypeId);
+    let hit = unsafe { automation.ElementFromPoint(windows::Win32::Foundation::POINT { x, y }) }.ok()?;
+    let walker = unsafe { automation.ControlViewWalker() }.ok()?;
+    let field = std::iter::successors(Some(hit), |inner| unsafe { walker.GetParentElement(inner) }.ok()).take(FIELD_ANCESTORS).find(is_field)?;
+    let refusal = |why: &str| Some(format!("Nothing was typed: the field at ({x},{y}) {why}."));
+    if unsafe { field.CurrentIsEnabled() }.is_ok_and(|enabled| !enabled.as_bool()) {
+        return refusal("is disabled");
+    }
+    let value: Option<windows::Win32::UI::Accessibility::IUIAutomationValuePattern> = unsafe { field.GetCurrentPatternAs(windows::Win32::UI::Accessibility::UIA_ValuePatternId) }.ok();
+    if value.is_some_and(|value| unsafe { value.CurrentIsReadOnly() }.is_ok_and(|only| only.as_bool())) {
+        return refusal("is read-only");
+    }
+    // Only another field with the focus is a reason: what else has it may well pass the keys on.
+    let elsewhere = || {
+        unsafe { automation.GetFocusedElement() }.is_ok_and(|focused| {
+            is_field(&focused) && unsafe { focused.CurrentBoundingRectangle() }.is_ok_and(|at| !(at.left..at.right).contains(&x) || !(at.top..at.bottom).contains(&y))
+        })
+    };
+    let started = Instant::now();
+    while elsewhere() {
+        if started.elapsed() > FOCUS_WAIT {
+            return refusal("did not take the focus");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    None
+}
+
 /// Whether the element at (x, y) in screen pixels is a password field; false when nothing can be read there.
 pub fn is_password_at(x: i32, y: i32) -> bool {
     let Some(automation) = automation() else { return false };

@@ -87,7 +87,8 @@ async fn edit(desktop: Rc<dyn Desktop>, arguments: Map<String, Value>) -> CallTo
     for (x, y, text) in &fields {
         let secure = match type_at(desktop.as_ref(), *x, *y, text, None, true, false).await {
             Ok(secure) => secure,
-            Err(reason) => return failure(TOOL, reason),
+            // The fields before it stay filled in, so the answer names them.
+            Err(reason) => return failure(TOOL, std::iter::once(reason).chain(lines).collect::<Vec<String>>().join("\n")),
         };
         let window = received_by(desktop.as_ref(), Some((*x, *y)));
         lines.push(if secure { format!("Typed {} characters into a secure field at ({x},{y}){window}.", text.chars().count()) } else { format!("Typed {text} at ({x},{y}){window}.") });
