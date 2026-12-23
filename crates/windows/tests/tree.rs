@@ -139,6 +139,43 @@ fn an_element_outside_its_window_is_not_listed() {
     assert!(walk.interactive.is_empty(), "{:?}", walk.interactive);
 }
 
+/// One element, as given.
+struct One(ElementProps);
+
+impl TreeSource for One {
+    type Node = ();
+    type Identity = ();
+    fn root(&self) -> Option<()> {
+        Some(())
+    }
+    fn identity(&self, _: &()) -> Option<()> {
+        None
+    }
+    fn children(&self, _: &(), _: usize) -> Vec<()> {
+        Vec::new()
+    }
+    fn props(&self, _: &()) -> ElementProps {
+        self.0.clone()
+    }
+}
+
+#[test]
+fn an_element_is_listed_with_its_state() {
+    let state = |element: ElementProps| {
+        let walk = walk_window(&One(element), "Win", false, (0.0, 0.0, 100.0, 100.0), &Limits::default(), Order::DepthFirst);
+        desktop_mcp_core::snapshot::metadata_text(&walk.interactive[0].metadata)
+    };
+    let edit = |value: &str| ElementProps { value: value.into(), ..props("Edit") };
+    assert_eq!(state(edit("hello")), r#"{"value": "hello"}"#);
+    assert_eq!(state(edit("x")), "{}", "the value repeats the name");
+    assert!(state(edit(&"가".repeat(500))).chars().count() < 230, "a long value is cut");
+    assert_eq!(state(ElementProps { password: true, ..edit("secret") }), r#"{"value": "(hidden)"}"#);
+    assert_eq!(state(ElementProps { toggle: Some(0), ..props("CheckBox") }), r#"{"checked": false}"#);
+    assert_eq!(state(ElementProps { toggle: Some(2), ..props("CheckBox") }), r#"{"checked": "mixed"}"#);
+    assert_eq!(state(ElementProps { selected: true, ..props("TabItem") }), r#"{"selected": true}"#);
+    assert_eq!(state(props("TabItem")), "{}");
+}
+
 /// An unnamed text box and an unnamed, unfocusable button.
 struct Unnamed;
 

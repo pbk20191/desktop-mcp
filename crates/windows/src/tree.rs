@@ -26,6 +26,12 @@ pub struct ElementProps {
     pub legacy_default_action: String,
     /// ExpandCollapseState (0–3) when the element supports it.
     pub expand_collapse: Option<i32>,
+    /// ToggleState (0 off, 1 on, 2 mixed) when the element supports it.
+    pub toggle: Option<i32>,
+    pub selected: bool,
+    pub password: bool,
+    /// What a field holds, read for the types in [`VALUED_TYPES`] only, and never for a password.
+    pub value: String,
     pub vertically_scrollable: bool,
     pub horizontally_scrollable: bool,
     pub vertical_percent: f64,
@@ -171,6 +177,38 @@ fn clipped(rect: (f64, f64, f64, f64), window: (f64, f64, f64, f64)) -> Option<B
 /// Text-entry types: listed even unnamed.
 const ENTRY_TYPES: [&str; 5] = ["Edit", "ComboBox", "Document", "Spinner", "Slider"];
 
+/// Types whose value is listed. Not `Document` or `Hyperlink`, whose value is an address or a whole text.
+pub const VALUED_TYPES: [&str; 4] = ["Edit", "ComboBox", "Spinner", "Slider"];
+
+/// How much of a value is listed.
+const VALUE_CHARS: usize = 200;
+
+/// An interactive element's state, in the words macOS uses: `value` (a password's is hidden), `checked` where it can
+/// be, `selected` where it is.
+fn state(element: &ElementProps) -> Vec<(String, Meta)> {
+    let mut state = Vec::new();
+    let mut put = |key: &str, value: Meta| state.push((key.to_string(), value));
+    let value = element.value.trim();
+    if element.password {
+        put("value", Meta::Text("(hidden)".to_string()));
+    } else if VALUED_TYPES.contains(&element.control_type.as_str()) && !value.is_empty() && value != element.name.trim() {
+        let mut text: String = value.chars().take(VALUE_CHARS).collect();
+        if text.len() < value.len() {
+            text.push('…');
+        }
+        put("value", Meta::Text(text));
+    }
+    match element.toggle {
+        Some(2) => put("checked", Meta::Text("mixed".to_string())),
+        Some(toggle) => put("checked", Meta::Bool(toggle == 1)),
+        None => {}
+    }
+    if element.selected {
+        put("selected", Meta::Bool(true));
+    }
+    state
+}
+
 /// The element's name; an unnamed one is named by its automation id, else its control type (the C# port's fallback
 /// for scrollables). An automation id of digits only is a window handle (WinForms, Win32 dialogs) and names nothing.
 fn fallback_name(element: &ElementProps) -> String {
@@ -203,7 +241,7 @@ pub fn walk_window<S: TreeSource>(source: &S, window_name: &str, browser: bool, 
         let class = classify(&element, browser);
         // An unnamed one is listed only when text can be entered or focus can go there (an empty text box).
         if class.interactive && (!element.name.trim().is_empty() || ENTRY_TYPES.contains(&element.control_type.as_str()) || element.keyboard_focusable) {
-            interactive.extend(node(&ElementProps { name: fallback_name(&element), ..element.clone() }, window_name, window, Vec::new()).map(|found| (path.clone(), found)));
+            interactive.extend(node(&ElementProps { name: fallback_name(&element), ..element.clone() }, window_name, window, state(&element)).map(|found| (path.clone(), found)));
         }
         if class.scrollable {
             // Only what scrolls vertically is listed; how far it scrolls sideways is said when it does.

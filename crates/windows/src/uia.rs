@@ -1,15 +1,16 @@
 //! UI Automation as a [`TreeSource`]: one window's control view, with every property the walk reads fetched in
 //! the same round trip (a cache request). Runs on pool threads in the multithreaded apartment.
-use crate::tree::{ElementProps, TreeSource};
+use crate::tree::{ElementProps, TreeSource, VALUED_TYPES};
 use std::sync::Once;
 use windows::core::{Interface, BSTR};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CoCreateInstance, CoIncrementMTAUsage, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationTreeWalker, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
+    CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationSelectionPattern, IUIAutomationTreeWalker, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
     UIA_ControlTypePropertyId, UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_IsControlElementPropertyId, UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId,
     UIA_IsOffscreenPropertyId, UIA_LegacyIAccessibleDefaultActionPropertyId, UIA_LegacyIAccessibleRolePropertyId, UIA_NamePropertyId, UIA_PROPERTY_ID,
+    UIA_IsPasswordPropertyId, UIA_SelectionPatternId, UIA_RangeValueValuePropertyId, UIA_SelectionItemIsSelectedPropertyId, UIA_ToggleToggleStatePropertyId, UIA_ValueValuePropertyId,
     UIA_RuntimeIdPropertyId, UIA_ScrollHorizontalScrollPercentPropertyId, UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollVerticalScrollPercentPropertyId, UIA_ScrollVerticallyScrollablePropertyId,
 };
 
@@ -33,7 +34,7 @@ pub fn control_type_name(id: i32) -> &'static str {
     id.checked_sub(50000).and_then(|index| usize::try_from(index).ok()).and_then(|index| CONTROL_TYPES.get(index)).copied().unwrap_or("Unknown")
 }
 
-const PROPERTIES: [UIA_PROPERTY_ID; 16] = [
+const PROPERTIES: [UIA_PROPERTY_ID; 21] = [
     UIA_RuntimeIdPropertyId,
     UIA_ControlTypePropertyId,
     UIA_NamePropertyId,
@@ -50,6 +51,11 @@ const PROPERTIES: [UIA_PROPERTY_ID; 16] = [
     UIA_ScrollHorizontallyScrollablePropertyId,
     UIA_ScrollVerticalScrollPercentPropertyId,
     UIA_ScrollHorizontalScrollPercentPropertyId,
+    UIA_IsPasswordPropertyId,
+    UIA_ValueValuePropertyId,
+    UIA_RangeValueValuePropertyId,
+    UIA_ToggleToggleStatePropertyId,
+    UIA_SelectionItemIsSelectedPropertyId,
 ];
 
 pub struct WindowTree {
@@ -130,6 +136,32 @@ fn cached_text(element: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> Str
     cached(element, property).and_then(|value| BSTR::try_from(&value).ok()).map(|text| text.to_string()).unwrap_or_default()
 }
 
+/// The property when the element supports it: an unsupported one would otherwise read as its default (a toggle state
+/// of "mixed", a range value of 0).
+fn supported(element: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> Option<VARIANT> {
+    unsafe { element.GetCachedPropertyValueEx(property, true) }.ok()
+}
+
+/// The name of what is selected in `element`, asked of the app itself (not cached).
+fn selection(element: &IUIAutomationElement) -> Option<String> {
+    let pattern: IUIAutomationSelectionPattern = unsafe { element.GetCurrentPatternAs(UIA_SelectionPatternId) }.ok()?;
+    let selected = unsafe { pattern.GetCurrentSelection().ok()?.GetElement(0) }.ok()?;
+    unsafe { selected.CurrentName() }.ok().map(|name| name.to_string())
+}
+
+/// What a field holds: its text, else its number (a slider's), else a combo box's selection (WPF's have no text).
+fn field_value(element: &IUIAutomationElement, control_type: &str) -> String {
+    let text = cached_text(element, UIA_ValueValuePropertyId);
+    if !text.is_empty() {
+        return text;
+    }
+    if control_type == "ComboBox" {
+        return selection(element).unwrap_or_default();
+    }
+    let number = supported(element, UIA_RangeValueValuePropertyId).and_then(|value| f64::try_from(&value).ok()).filter(|number| number.is_finite());
+    number.map(|number| ((number * 100.0).round() / 100.0).to_string()).unwrap_or_default()
+}
+
 /// The element's cached runtime id (a `VT_ARRAY | VT_I4`); `None` when the provider gives none.
 fn cached_runtime_id(element: &IUIAutomationElement) -> Option<Vec<i32>> {
     use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData};
@@ -182,8 +214,14 @@ impl TreeSource for WindowTree {
 
     fn props(&self, node: &IUIAutomationElement) -> ElementProps {
         let rect = unsafe { node.CachedBoundingRectangle() }.unwrap_or_default();
+        let control_type = control_type_name(cached_i32(node, UIA_ControlTypePropertyId).unwrap_or(0));
+        let password = cached_bool(node, UIA_IsPasswordPropertyId);
         ElementProps {
-            control_type: control_type_name(cached_i32(node, UIA_ControlTypePropertyId).unwrap_or(0)).to_string(),
+            control_type: control_type.to_string(),
+            toggle: supported(node, UIA_ToggleToggleStatePropertyId).and_then(|value| i32::try_from(&value).ok()),
+            selected: supported(node, UIA_SelectionItemIsSelectedPropertyId).and_then(|value| bool::try_from(&value).ok()).unwrap_or(false),
+            password,
+            value: if !password && VALUED_TYPES.contains(&control_type) { field_value(node, control_type) } else { String::new() },
             name: cached_text(node, UIA_NamePropertyId),
             automation_id: cached_text(node, UIA_AutomationIdPropertyId),
             enabled: cached_bool(node, UIA_IsEnabledPropertyId),
