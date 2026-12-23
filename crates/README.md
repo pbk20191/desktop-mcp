@@ -163,6 +163,9 @@ Working (`docs/superpowers/specs/2026-11-16-rust-port-windows-design.md`). Windo
   when installed, else Windows PowerShell 5.1), `Clipboard` (Win32, on the thread pool), `Notification`
   (toasts under Windows PowerShell's app id), opt-in `OCR` (Windows.Media.Ocr), `Batch` (several of these and the
   Windows-only tools' calls in one).
+- An Electron app that has never been read may give no page while other windows cover it completely (seen on a minimal
+  app, not on VS Code). `Snapshot` with `app` and a `Wait` for an element that timed out say so and suggest
+  `App` switch; neither brings the app to the front itself.
 - Windows-only tools: `Screenshot` (Windows.Graphics.Capture, no UI tree), `MultiSelect`, `MultiEdit`.
 - Not ported: desktop control (the user's input is never blocked; stop the agent from the client), `FileSystem`,
   `Registry` and `Process` (`Shell` does them in one PowerShell line).

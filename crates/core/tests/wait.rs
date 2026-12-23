@@ -66,6 +66,12 @@ fn a_window_that_closes_is_gone_only_when_its_app_answers() {
 }
 
 #[test]
+fn an_element_that_never_comes_is_explained_when_the_platform_knows_why() {
+    let desktop = Rc::new(FakeDesktop { element_hint: Some("It is covered."), ..FakeDesktop::default() });
+    assert_eq!(call(&desktop, json!({"until": "element", "app": "Code", "title": "Save", "timeout": 0})), ["Error executing tool Wait: Timed out after 0s waiting for element \"Save\". It is covered."]);
+}
+
+#[test]
 fn an_element_answers_with_its_centre() {
     let found = FoundElement { role: "AXButton".into(), title: "Save\tnow".into(), center: (119.6, 340.2) };
     let desktop = Rc::new(FakeDesktop { element_looks: RefCell::new(vec![None, Some(found)]), ..FakeDesktop::default() });

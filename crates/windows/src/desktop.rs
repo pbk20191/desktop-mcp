@@ -325,6 +325,9 @@ impl Desktop for WindowsDesktop {
             if app_window.is_some_and(|window| window.is_none()) {
                 notes.push("The app's windows are minimized, so none of its elements are listed; App switch brings it to the front.".to_string());
             }
+            if app_window.is_some() && walk.covered && walk.tree.interactive.is_empty() {
+                notes.push("Other windows cover the app, so none of its elements are listed; bring it to the front with App switch, then call Snapshot again.".to_string());
+            }
             let mut state = desktop_mcp_core::snapshot::State {
                 active: walk.active.clone(),
                 windows: walk.windows,
@@ -400,6 +403,16 @@ impl Desktop for WindowsDesktop {
                 }
             }
             fallback
+        }))
+    }
+
+    /// An Electron app that has never been read gives no page while other windows cover it completely.
+    fn element_hint(&self, app: Option<&str>) -> Pending<Option<String>> {
+        let Some(app) = app.map(str::to_string) else { return Box::pin(async { None }) };
+        Box::pin(pool::offload(move || {
+            let windows = crate::windows_list::element_windows(Some(&app));
+            (!windows.is_empty() && windows.iter().all(crate::tree::is_covered))
+                .then(|| "Other windows cover the app, and some apps show their elements only once they are visible; bring it to the front with App switch, then wait again.".to_string())
         }))
     }
 }

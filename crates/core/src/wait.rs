@@ -227,5 +227,9 @@ pub async fn until_element(desktop: &dyn Desktop, app: Option<&str>, title: Opti
     if let Some(title) = title {
         parts.push(format!("\"{title}\""));
     }
-    found.ok_or_else(|| format!("Timed out after {timeout}s waiting for {}.", parts.join(" ")))
+    if let Some(found) = found {
+        return Ok(found);
+    }
+    let hint = desktop.element_hint(app).await.map(|hint| format!(" {hint}")).unwrap_or_default();
+    Err(format!("Timed out after {timeout}s waiting for {}.{hint}", parts.join(" ")))
 }

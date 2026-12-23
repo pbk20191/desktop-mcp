@@ -234,6 +234,17 @@ pub fn shows(hwnd: isize, (x, y): (i64, i64)) -> bool {
     !at.is_invalid() && unsafe { GetAncestor(at, GA_ROOT) }.0 as isize == hwnd
 }
 
+/// Whether other windows cover `window` completely, as far as a grid of points over it tells. A window that is off
+/// the screen is not covered.
+pub fn is_covered(window: &TopWindow) -> bool {
+    const POINTS: i64 = 8;
+    let f = window.frame;
+    let at = |start: f64, length: f64, step: i64| (start + length * (step as f64 + 0.5) / POINTS as f64) as i64;
+    let points = || (0..POINTS * POINTS).map(|i| (at(f.x, f.width, i % POINTS), at(f.y, f.height, i / POINTS)));
+    let taken = |(x, y): (i64, i64)| !unsafe { WindowFromPoint(POINT { x: x as i32, y: y as i32 }) }.is_invalid();
+    points().any(taken) && !points().any(|point| shows(window.hwnd, point))
+}
+
 pub fn is_browser(exe: &str) -> bool {
     matches!(exe.to_ascii_lowercase().as_str(), "chrome.exe" | "msedge.exe" | "firefox.exe")
 }
@@ -259,6 +270,8 @@ pub struct Walk {
     pub windows: Vec<WindowView>,
     pub active: Option<WindowView>,
     pub stopped_early: bool,
+    /// Whether elements were left out because another window covers them.
+    pub covered: bool,
 }
 
 /// How long an Electron window's page is waited for, and between looks.
@@ -333,7 +346,10 @@ pub fn walk(windows: &[TopWindow], limits: &Limits, only: Option<&[u32]>) -> Wal
         remaining.elements = remaining.elements.saturating_sub(walked.read);
         // An element whose centre (where Click lands) another window covers is not listed.
         let visible = |element: &TreeNode| shows(window.hwnd, element.bounding_box.center());
+        let read = walked.interactive.len();
+        let listed = result.tree.interactive.len();
         result.tree.interactive.extend(walked.interactive.into_iter().filter(visible));
+        result.covered |= result.tree.interactive.len() - listed < read || is_covered(window);
         result.tree.scrollable.extend(walked.scrollable.into_iter().filter(visible));
         result.stopped_early |= walked.stopped_early;
     }

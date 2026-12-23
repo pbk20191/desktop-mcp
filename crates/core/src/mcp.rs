@@ -86,9 +86,6 @@ pub trait Desktop: 'static {
     fn window_source(&self) -> Rc<dyn crate::window::WindowSource>;
     /// Lists or selects in the menu bar of `app` (name or bundle id), or of the app that owns the menu bar.
     fn menu(&self, app: Option<String>, request: crate::menu::Request) -> Pin<Box<dyn Future<Output = Result<String, String>>>>;
-    /// An element of `app` (or of the app owning the menu bar) whose role is `role` exactly and whose title,
-    /// description or value contains `title`, ignoring case; an exact match is preferred. `None` when there is
-    /// none, or when `deadline` passes first.
     /// The desktop's state for Snapshot; with `use_vision`, an annotated screenshot too; with `app`, the elements of
     /// that app's windows only. Fails when `app` names no app.
     fn snapshot(&self, use_vision: bool, app: Option<String>) -> Pin<Box<dyn Future<Output = Result<crate::snapshot::State, String>>>>;
@@ -97,7 +94,14 @@ pub trait Desktop: 'static {
     /// The text lines in `request`'s region (default the focused window, else the main display), in screen
     /// points, in no particular order. `Err` carries the reason shown to the model.
     fn read_text(&self, request: crate::ocr::Request) -> Pin<Box<dyn Future<Output = Result<Vec<crate::ocr::TextLine>, String>>>>;
+    /// An element of `app` (or of the app owning the menu bar) whose role is `role` exactly and whose title,
+    /// description or value contains `title`, ignoring case; an exact match is preferred. `None` when there is
+    /// none, or when `deadline` passes first.
     fn find_element(&self, app: Option<&str>, title: Option<&str>, role: Option<&str>, deadline: std::time::Instant) -> Pin<Box<dyn Future<Output = Option<crate::element::FoundElement>>>>;
+    /// What to tell the model when no element was found in `app` in time, if the platform knows a likely reason.
+    fn element_hint(&self, _app: Option<&str>) -> Pin<Box<dyn Future<Output = Option<String>>>> {
+        Box::pin(async { None })
+    }
     /// Why input posted since the last call did not arrive (the system dropped it: a secure screen, an elevated
     /// window that took the foreground), once; `None` when it all arrived or the platform cannot tell (macOS).
     fn take_input_failure(&self) -> Option<String> {

@@ -42,6 +42,7 @@ pub struct FakeDesktop {
     /// What each `find_element` look answers (the last repeats), and the deadlines it was given.
     pub element_looks: RefCell<Vec<Option<desktop_mcp_core::element::FoundElement>>>,
     pub element_deadlines: RefCell<Vec<std::time::Instant>>,
+    pub element_hint: Option<&'static str>,
     pub menu_requests: RefCell<Vec<(Option<String>, desktop_mcp_core::menu::Request)>>,
     pub window_source: Option<Rc<dyn desktop_mcp_core::window::WindowSource>>,
     pub launched: RefCell<Vec<String>>,
@@ -126,6 +127,10 @@ impl Desktop for FakeDesktop {
         let mut looks = self.element_looks.borrow_mut();
         let found = if looks.len() > 1 { looks.remove(0) } else { looks.first().cloned().flatten() };
         Box::pin(async move { found })
+    }
+    fn element_hint(&self, _app: Option<&str>) -> Pin<Box<dyn Future<Output = Option<String>>>> {
+        let hint = self.element_hint.map(str::to_string);
+        Box::pin(async move { hint })
     }
     fn menu(&self, app: Option<String>, request: desktop_mcp_core::menu::Request) -> Pin<Box<dyn Future<Output = Result<String, String>>>> {
         self.menu_requests.borrow_mut().push((app, request));
