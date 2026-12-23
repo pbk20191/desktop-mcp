@@ -1,3 +1,20 @@
+## New in 0.3.0
+
+- **Act by name.** `Click`, `Type` and `Scroll` take an element's `title` (with `role` and `app` if needed) instead of a
+  point. Most presses and one-line texts need no pointer or keyboard and work behind other windows; several matches
+  and disabled elements are refused.
+- **`Snapshot` can answer with only what changed**: pass the id of an earlier one as `since`. It can also be limited to
+  one `app`, waits for an Electron app's page, shows states and values on Windows, and reads the rows in view of long
+  lists.
+- **Faster typing**: 1,000 characters in 1 to 2.5 s instead of over 11 s on Windows.
+- **Text no longer goes astray.** On macOS a window behind is brought to the front before a click in it; on both, typing
+  at a disabled or read-only field gives an error instead of reaching another field.
+- **`Scrape` is gone**: fetching web pages is left to the tools made for it.
+
+Known limits: the ARM64 Windows build has not been run on real hardware. A browser's page may not be listed, and typing
+by point at its disabled fields may still answer "Typed". On macOS so does a read-only text view of several lines
+outside a page.
+
 ## Downloads
 
 | File | For |
