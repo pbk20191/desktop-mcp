@@ -168,12 +168,22 @@ fn press(found: &Match) -> Option<Result<String, String>> {
     opens()
 }
 
+/// Whether it is a field of several lines in a page, Electron's too. Chromium changes a contenteditable one without
+/// telling the page: the text shows, but the page would not send or save it. UI Automation shows no difference between
+/// that and a textarea, so both are typed into (2026-12-23). Only web engines fill in these properties.
+fn is_multiline_web_field(element: &IUIAutomationElement) -> bool {
+    unsafe { element.CurrentAriaProperties() }.is_ok_and(|properties| properties.to_string().contains("multiline=true"))
+}
+
 /// Puts the text in the field; `None` when it takes no such call, or shows no sign of it and typing over it does no harm.
 fn set_text(found: &Match, text: &str, clear: bool, at_start: bool) -> Option<Result<String, String>> {
     let name = described(&found.props);
     let field = pattern::<IUIAutomationValuePattern>(&found.node, UIA_ValuePatternId)?;
     if unsafe { field.CurrentIsReadOnly() }.is_ok_and(|only| only.as_bool()) {
         return Some(Err(format!("{name} is read-only.")));
+    }
+    if is_multiline_web_field(&found.node) {
+        return None;
     }
     let password = found.props.password;
     // A password is never read: it can only be replaced.
