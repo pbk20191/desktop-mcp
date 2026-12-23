@@ -92,7 +92,7 @@ async fn try_create(desktop: &dyn Desktop, open_delay: f64, close_after: bool) -
     let open_delay = Duration::from_secs_f64(open_delay.max(0.0));
     // Launching Mission Control works whatever its keyboard shortcut is; control+up is the fallback.
     let target = desktop_mcp_core::open::Target::File(MISSION_CONTROL.into());
-    if crate::open::open(target, None).await.is_err() {
+    if crate::open::open(target, None, true).await.is_err() {
         input::shortcut(desktop, "control+up").await?;
     }
     desktop.sleep(open_delay).await;

@@ -77,7 +77,7 @@ impl Desktop for MacDesktop {
     }
 
     fn open(&self, target: &OpenTarget, app: Option<&Path>) -> Pin<Box<dyn Future<Output = Result<(), String>>>> {
-        Box::pin(crate::open::open(target.clone(), app.map(Path::to_path_buf)))
+        Box::pin(crate::open::open(target.clone(), app.map(Path::to_path_buf), true))
     }
 
     fn reveal(&self, path: &Path) -> Pin<Box<dyn Future<Output = ()>>> {

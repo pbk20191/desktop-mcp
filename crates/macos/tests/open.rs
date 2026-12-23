@@ -1,9 +1,7 @@
 //! Finding applications. (Opening and revealing are not exercised: they would open windows on the desktop.)
 mod support;
-use desktop_mcp_core::mcp::Desktop;
-use desktop_mcp_macos::desktop::MacDesktop;
 use desktop_mcp_macos::main_loop::run;
-use desktop_mcp_macos::open::find_application;
+use desktop_mcp_macos::open::{find_application, open};
 
 fn applications_are_found_in_nested_folders() {
     let root = tempfile::tempdir().unwrap();
@@ -30,13 +28,14 @@ fn applications_are_found_in_nested_folders() {
     assert_eq!(find_application("Nope", &roots), None);
 }
 
-/// The completion handler's path without opening anything: the application does not exist.
+/// The completion handler's path without opening anything: the application does not exist. Without prompts,
+/// or each run leaves an alert on the screen.
 fn a_failed_open_reports_the_systems_reason() {
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("a.txt");
     std::fs::write(&file, "").unwrap();
     let target = desktop_mcp_core::open::Target::File(file);
-    let outcome = run(move |_| async move { MacDesktop::new().open(&target, Some(std::path::Path::new("/nonexistent/Nope.app"))).await });
+    let outcome = run(move |_| async move { open(target, Some("/nonexistent/Nope.app".into()), false).await });
     let reason = outcome.expect_err("no such application");
     assert!(!reason.is_empty(), "{reason:?}");
     eprintln!("    (the system said: {reason})");

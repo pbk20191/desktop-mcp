@@ -6,8 +6,9 @@ use objc2_foundation::{NSArray, NSError, NSFileManager, NSString, NSURL};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// Opens `target` with its default application or the one at `app`, and activates it.
-pub async fn open(target: Target, app: Option<PathBuf>) -> Result<(), String> {
+/// Opens `target` with its default application or the one at `app`, and activates it. `prompts` lets the system ask or
+/// tell the user something on the screen, such as at an app's first start; a failure is returned either way.
+pub async fn open(target: Target, app: Option<PathBuf>, prompts: bool) -> Result<(), String> {
     let url = match &target {
         Target::Url(url) => NSURL::URLWithString(&NSString::from_str(url)).ok_or_else(|| format!("Invalid URL: {url}"))?,
         Target::File(path) => file_url(path),
@@ -26,6 +27,7 @@ pub async fn open(target: Target, app: Option<PathBuf>) -> Result<(), String> {
     });
     let configuration = NSWorkspaceOpenConfiguration::configuration();
     configuration.setActivates(true);
+    configuration.setPromptsUserIfNeeded(prompts);
     let workspace = NSWorkspace::sharedWorkspace();
     match app {
         Some(app) => workspace.openURLs_withApplicationAtURL_configuration_completionHandler(&NSArray::from_retained_slice(&[url]), &file_url(&app), &configuration, Some(&handler)),
