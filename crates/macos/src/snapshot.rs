@@ -37,6 +37,9 @@ const PRUNABLE_ROLES: &[&str] = &[
     "AXScrollBar", "AXGrowArea", "AXUnknown", "AXValueIndicator", "AXLevelIndicator", "AXProgressIndicator", "AXSeparator", "AXSplitter", "AXHandle",
     "AXRuler", "AXRulerMarker", "AXBusyIndicator", "AXRelevanceIndicator", "AXSizeHandle", "AXResizeIndicator",
 ];
+/// How much of a text is listed. A document's or a terminal's text area holds its whole text, which would be in the
+/// answer up to four times: as its name, value and selection and as its scroll area's name.
+const TEXT_CHARS: usize = 200;
 /// Words reported per text area; each costs an AXBoundsForRange round trip.
 const MAX_WORDS_PER_ELEMENT: usize = 200;
 
@@ -988,6 +991,22 @@ pub fn page_missing(pids: &[i32]) -> bool {
     pids.iter().any(|&pid| is_electron(pid) && !OnScreenWindow::shows(&screen, pid) && !nodes_now(&Scan { skip_menu_bar: true, ..whole("") }, pid, &screen, &running).1)
 }
 
+/// Cuts the node's name and texts to [`TEXT_CHARS`]; a URL stays whole, to be usable.
+pub fn shorten(node: &mut TreeNode) {
+    let cut = |text: &mut String| {
+        if let Some((end, _)) = text.char_indices().nth(TEXT_CHARS) {
+            text.truncate(end);
+            text.push('…');
+        }
+    };
+    cut(&mut node.name);
+    for (key, value) in &mut node.metadata {
+        if let (Meta::Text(text), true) = (value, key != "url") {
+            cut(text);
+        }
+    }
+}
+
 /// Reads the scans concurrently, keeping their order; whether a covered Electron window's page is missing.
 fn read(scans: Vec<Scan>, screen: &[OnScreenWindow], running: &[RunningApp]) -> (TreeState, bool) {
     let results = crate::main_loop::concurrent_map(scans, |scan| nodes(&scan, screen, running));
@@ -997,6 +1016,7 @@ fn read(scans: Vec<Scan>, screen: &[OnScreenWindow], running: &[RunningApp]) -> 
         state.interactive.extend(result.interactive);
         state.scrollable.extend(result.scrollable);
     }
+    state.interactive.iter_mut().chain(&mut state.scrollable).for_each(shorten);
     (state, covered)
 }
 

@@ -35,3 +35,14 @@ fn a_window_shows_unless_other_apps_cover_all_of_it() {
     assert!(shows(&[window(2, 3, 0), window(1, 0, 0)]), "under a floating overlay");
     assert!(!shows(&[window(2, 0, 0)]), "on another Space");
 }
+
+#[test]
+fn long_texts_are_cut_but_not_a_url() {
+    use desktop_mcp_core::snapshot::{BoundingBox, Meta, TreeNode};
+    let (long, short) = ("가".repeat(300), format!("{}…", "가".repeat(200)));
+    let text = |key: &str, text: &str| (key.to_string(), Meta::Text(text.to_string()));
+    let mut node = TreeNode { bounding_box: BoundingBox::default(), name: long.clone(), control_type: "AXTextArea".into(), window_name: "w".into(), metadata: vec![text("value", &long), text("url", &long), text("placeholder", "short")] };
+    desktop_mcp_macos::snapshot::shorten(&mut node);
+    assert_eq!(node.name, short);
+    assert_eq!(node.metadata, [text("value", &short), text("url", &long), text("placeholder", "short")]);
+}
