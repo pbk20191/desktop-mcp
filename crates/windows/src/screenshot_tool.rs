@@ -1,11 +1,10 @@
 //! `Screenshot` (Windows only): a display, or a region of the screen, as an image, without reading the UI tree.
-use crate::imaging::encode_png;
+use crate::imaging::{encode_png, scale_note, MAX_SIDE};
 use desktop_mcp_core::platform::PlatformTool;
 use desktop_mcp_core::window::Frame;
 use rmcp::model::{CallToolResult, ContentBlock, Tool};
 use serde_json::{json, Map, Value};
 
-const MAX_SIDE: u32 = 1568;
 pub const DESCRIPTION: &str = "Captures a display, or a region of the screen, as an image, without reading the UI tree (faster than Snapshot with use_vision; use Snapshot for element ids). 'display' is a display index from Window mode='displays' (default: the display of the focused window, else the primary). 'region' [x, y, width, height] in screen pixels captures only that rectangle and takes precedence over 'display'. The image is at most 1568 pixels on its longer side; when it was scaled down, the text says by how much, so image coordinates can be turned into the screen coordinates Click takes.";
 
 fn failure(message: impl std::fmt::Display) -> CallToolResult {
@@ -50,14 +49,17 @@ async fn run(arguments: Map<String, Value>) -> CallToolResult {
         }
     }
     let (width, height, origin) = (shot.width, shot.height, shot.origin);
-    let (scaled_width, scaled_height) = crate::clipboard::scaled_size(width, height, MAX_SIDE);
-    let png = match crate::pool::offload(move || encode_png(&shot, Some(MAX_SIDE))).await {
-        Ok(png) => png,
+    let encoded = crate::pool::offload(move || {
+        let image = shot.scaled(MAX_SIDE)?;
+        Ok::<_, String>((encode_png(&image)?, scale_note(&image, width)))
+    });
+    let (png, scaled) = match encoded.await {
+        Ok(encoded) => encoded,
         Err(reason) => return failure(reason),
     };
     let mut text = format!("Screenshot of display {} at [{},{},{},{}] (screen pixels).", display.index, origin.0, origin.1, width, height);
-    if (scaled_width, scaled_height) != (width, height) {
-        text += &format!(" The image is scaled to {scaled_width}x{scaled_height}: multiply image coordinates by {:.4} and add [{},{}] for screen coordinates.", width as f64 / scaled_width as f64, origin.0, origin.1);
+    if let Some(note) = scaled {
+        text += &format!(" {note}");
     }
     use base64::Engine;
     CallToolResult::success(vec![ContentBlock::text(text), ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(png), "image/png")])

@@ -228,21 +228,42 @@ pub fn answers(hwnd: isize) -> bool {
     unsafe { SendMessageTimeoutW(HWND(hwnd as *mut _), WM_NULL, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, Some(&mut result)) }.0 != 0
 }
 
-/// Whether the point shows the top-level window `hwnd`, not another window in front of it.
-pub fn shows(hwnd: isize, (x, y): (i64, i64)) -> bool {
+/// The top-level window the point shows; `None` off the screen.
+fn root_at((x, y): (i64, i64)) -> Option<isize> {
     let at = unsafe { WindowFromPoint(POINT { x: x as i32, y: y as i32 }) };
-    !at.is_invalid() && unsafe { GetAncestor(at, GA_ROOT) }.0 as isize == hwnd
+    (!at.is_invalid()).then(|| unsafe { GetAncestor(at, GA_ROOT) }.0 as isize)
+}
+
+/// Whether the point shows the top-level window `hwnd`, not another window in front of it.
+pub fn shows(hwnd: isize, point: (i64, i64)) -> bool {
+    root_at(point) == Some(hwnd)
+}
+
+/// The points looked at along one side of a window: just inside both ends, where a window behind another mostly
+/// shows (cascaded windows), and every 96 pixels between.
+fn looks(start: f64, length: f64) -> Vec<i64> {
+    const INSET: i64 = 12;
+    const STEP: usize = 96;
+    let (first, last) = (start as i64 + INSET, (start + length) as i64 - INSET);
+    if last <= first {
+        return vec![(start + length / 2.0) as i64];
+    }
+    (first..last).step_by(STEP).chain([last]).collect()
 }
 
 /// Whether other windows cover `window` completely, as far as a grid of points over it tells. A window that is off
 /// the screen is not covered.
 pub fn is_covered(window: &TopWindow) -> bool {
-    const POINTS: i64 = 8;
     let f = window.frame;
-    let at = |start: f64, length: f64, step: i64| (start + length * (step as f64 + 0.5) / POINTS as f64) as i64;
-    let points = || (0..POINTS * POINTS).map(|i| (at(f.x, f.width, i % POINTS), at(f.y, f.height, i / POINTS)));
-    let taken = |(x, y): (i64, i64)| !unsafe { WindowFromPoint(POINT { x: x as i32, y: y as i32 }) }.is_invalid();
-    points().any(taken) && !points().any(|point| shows(window.hwnd, point))
+    let (across, down) = (looks(f.x, f.width), looks(f.y, f.height));
+    let mut taken = false;
+    for (x, y) in down.iter().flat_map(|y| across.iter().map(move |x| (*x, *y))) {
+        match root_at((x, y)) {
+            Some(root) if root == window.hwnd => return false,
+            root => taken |= root.is_some(),
+        }
+    }
+    taken
 }
 
 pub fn is_browser(exe: &str) -> bool {
@@ -322,7 +343,7 @@ fn read_app_window(window: &TopWindow, limits: &Limits) -> Option<WindowWalk> {
 
 /// Lists `windows` (the applications') and walks every shown top-level window (owned dialogs, menus and popups
 /// too) that is not minimized and answers, front to back, sharing one budget; an element another window covers is
-/// left out (its window stays listed). The focused window is the foreground window's root, application window or
+/// left out (its window stays listed), and a window others cover completely is not walked. The focused window is the foreground window's root, application window or
 /// not. With `only`, the windows of those processes alone are walked. Blocking: on the pool.
 pub fn walk(windows: &[TopWindow], limits: &Limits, only: Option<&[u32]>) -> Walk {
     let started = Instant::now();
@@ -335,6 +356,12 @@ pub fn walk(windows: &[TopWindow], limits: &Limits, only: Option<&[u32]>) -> Wal
         if remaining.elements == 0 || started.elapsed() > limits.deadline {
             result.stopped_early = true;
             break;
+        }
+        // Nothing of it would be listed, and reading it takes time (a File Explorer window 0.1 s, looking whether it
+        // shows a few milliseconds; 2026-12-23).
+        if is_covered(window) {
+            result.covered = true;
+            continue;
         }
         if !answers(window.hwnd) {
             continue;
@@ -349,7 +376,7 @@ pub fn walk(windows: &[TopWindow], limits: &Limits, only: Option<&[u32]>) -> Wal
         let read = walked.interactive.len();
         let listed = result.tree.interactive.len();
         result.tree.interactive.extend(walked.interactive.into_iter().filter(visible));
-        result.covered |= result.tree.interactive.len() - listed < read || is_covered(window);
+        result.covered |= result.tree.interactive.len() - listed < read;
         result.tree.scrollable.extend(walked.scrollable.into_iter().filter(visible));
         result.stopped_early |= walked.stopped_early;
     }

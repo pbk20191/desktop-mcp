@@ -350,15 +350,22 @@ impl Desktop for WindowsDesktop {
                 };
                 let elements = state.tree.interactive.clone();
                 let image = match shot {
-                    Ok(mut pixels) => pool::offload(move || {
-                        crate::imaging::annotate(&mut pixels, &elements)?;
-                        crate::imaging::encode_png(&pixels, None)
+                    Ok(pixels) => pool::offload(move || {
+                        // Scaled first: the numbers stay readable.
+                        let width = pixels.width;
+                        let mut image = pixels.scaled(crate::imaging::MAX_SIDE)?;
+                        let scale = image.width as f32 / width as f32;
+                        crate::imaging::annotate(&mut image, &elements, scale)?;
+                        Ok((crate::imaging::encode_png(&image)?, crate::imaging::scale_note(&image, width)))
                     })
                     .await,
                     Err(reason) => Err(reason),
                 };
                 match image {
-                    Ok(png) => state.screenshot = Some(png),
+                    Ok((png, scaled)) => {
+                        state.screenshot = Some(png);
+                        state.notes.extend(scaled);
+                    }
                     Err(reason) => {
                         state.screenshot_hint = Some(format!("Note: Screenshot capture failed ({reason}), so no annotated image is attached. The elements\nlisted above are still valid; call Snapshot again if you need the screenshot."))
                     }

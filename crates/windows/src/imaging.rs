@@ -1,7 +1,7 @@
 //! Pixels in memory: numbered boxes drawn with Direct2D (and DirectWrite labels) over a WIC bitmap, and PNG encoding
 //! with WIC. Synchronous COM: call these on the thread pool.
 use desktop_mcp_core::snapshot::TreeNode;
-use windows::core::{w, Interface};
+use windows::core::w;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Factory, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::DirectWrite::{DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_MEASURING_MODE_NATURAL};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory2, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppPBGRA, IWICBitmapSource, IWICImagingFactory, WICBitmapEncoderNoCache,
+    CLSID_WICImagingFactory2, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory, WICBitmapEncoderNoCache,
     WICBitmapInterpolationModeFant, WICBitmapLockRead, WICRect,
 };
 use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream};
@@ -26,6 +26,34 @@ pub struct Pixels {
     pub origin: (i32, i32),
 }
 
+impl Pixels {
+    /// The image scaled down (never up) so its longer side is at most `max_side`.
+    pub fn scaled(self, max_side: u32) -> Result<Pixels, String> {
+        let (width, height) = crate::clipboard::scaled_size(self.width, self.height, max_side);
+        if (width, height) == (self.width, self.height) {
+            return Ok(self);
+        }
+        let factory = wic()?;
+        let bitmap = unsafe { factory.CreateBitmapFromMemory(self.width, self.height, &GUID_WICPixelFormat32bppPBGRA, self.width * 4, &self.bgra) }.map_err(error("WIC bitmap"))?;
+        let scaler = unsafe { factory.CreateBitmapScaler() }.map_err(error("scaler"))?;
+        unsafe { scaler.Initialize(&bitmap, width, height, WICBitmapInterpolationModeFant) }.map_err(error("scaling"))?;
+        let mut bgra = vec![0; width as usize * height as usize * 4];
+        unsafe { scaler.CopyPixels(std::ptr::null(), width * 4, &mut bgra) }.map_err(error("scaling"))?;
+        Ok(Pixels { width, height, bgra, origin: self.origin })
+    }
+}
+
+/// The longer side of an image given to the model.
+pub const MAX_SIDE: u32 = 1568;
+
+/// How to turn the image's coordinates into the screen's, for an image of a `width` pixels wide capture that was
+/// scaled down; `None` when it was not.
+pub fn scale_note(image: &Pixels, width: u32) -> Option<String> {
+    (image.width != width).then(|| {
+        format!("The image is scaled to {}x{}: multiply image coordinates by {:.4} and add [{},{}] for screen coordinates.", image.width, image.height, width as f64 / image.width as f64, image.origin.0, image.origin.1)
+    })
+}
+
 fn error(context: &str) -> impl Fn(windows::core::Error) -> String + '_ {
     move |error| format!("{context}: {}", error.message())
 }
@@ -39,8 +67,8 @@ fn wic() -> Result<IWICImagingFactory, String> {
 const COLOURS: [(f32, f32, f32); 8] = [(0.90, 0.10, 0.10), (0.10, 0.55, 0.95), (0.10, 0.70, 0.25), (0.95, 0.55, 0.05), (0.60, 0.20, 0.85), (0.00, 0.65, 0.65), (0.90, 0.10, 0.60), (0.45, 0.45, 0.45)];
 
 /// Draws a numbered box (0, 1, 2…, as the snapshot numbers the interactive elements) around each element, given
-/// in screen coordinates. The number sits inside the box's top-left corner, or above it when the box is small.
-pub fn annotate(pixels: &mut Pixels, elements: &[TreeNode]) -> Result<(), String> {
+/// in screen coordinates; `scale` is image pixels per screen pixel. The number sits inside the box's top-left corner, or above it when the box is small.
+pub fn annotate(pixels: &mut Pixels, elements: &[TreeNode], scale: f32) -> Result<(), String> {
     let factory = wic()?;
     let stride = pixels.width * 4;
     let bitmap = unsafe { factory.CreateBitmapFromMemory(pixels.width, pixels.height, &GUID_WICPixelFormat32bppPBGRA, stride, &pixels.bgra) }.map_err(error("WIC bitmap"))?;
@@ -57,8 +85,8 @@ pub fn annotate(pixels: &mut Pixels, elements: &[TreeNode]) -> Result<(), String
     unsafe { target.BeginDraw() };
     for (index, element) in elements.iter().enumerate() {
         let b = &element.bounding_box;
-        let (left, top) = ((b.left - pixels.origin.0 as i64) as f32, (b.top - pixels.origin.1 as i64) as f32);
-        let (right, bottom) = ((b.right - pixels.origin.0 as i64) as f32, (b.bottom - pixels.origin.1 as i64) as f32);
+        let (x, y) = (|x: i64| (x - pixels.origin.0 as i64) as f32 * scale, |y: i64| (y - pixels.origin.1 as i64) as f32 * scale);
+        let (left, top, right, bottom) = (x(b.left), y(b.top), x(b.right), y(b.bottom));
         if right <= 0.0 || bottom <= 0.0 || left >= pixels.width as f32 || top >= pixels.height as f32 {
             continue;
         }
@@ -87,21 +115,10 @@ pub fn annotate(pixels: &mut Pixels, elements: &[TreeNode]) -> Result<(), String
     Ok(())
 }
 
-/// The image as PNG, scaled down (never up) so its longer side is at most `max_side`.
-pub fn encode_png(pixels: &Pixels, max_side: Option<u32>) -> Result<Vec<u8>, String> {
+/// The image as PNG.
+pub fn encode_png(pixels: &Pixels) -> Result<Vec<u8>, String> {
     let factory = wic()?;
     let bitmap = unsafe { factory.CreateBitmapFromMemory(pixels.width, pixels.height, &GUID_WICPixelFormat32bppPBGRA, pixels.width * 4, &pixels.bgra) }.map_err(error("WIC bitmap"))?;
-    let (width, height) = match max_side {
-        Some(max_side) => crate::clipboard::scaled_size(pixels.width, pixels.height, max_side),
-        None => (pixels.width, pixels.height),
-    };
-    let source: IWICBitmapSource = if (width, height) == (pixels.width, pixels.height) {
-        bitmap.cast().map_err(error("bitmap source"))?
-    } else {
-        let scaler = unsafe { factory.CreateBitmapScaler() }.map_err(error("scaler"))?;
-        unsafe { scaler.Initialize(&bitmap, width, height, WICBitmapInterpolationModeFant) }.map_err(error("scaling"))?;
-        scaler.cast().map_err(error("bitmap source"))?
-    };
     let stream = unsafe { CreateStreamOnHGlobal(Default::default(), true) }.map_err(error("stream"))?;
     let encoder = unsafe { factory.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null()) }.map_err(error("PNG encoder"))?;
     unsafe { encoder.Initialize(&stream, WICBitmapEncoderNoCache) }.map_err(error("encoder"))?;
@@ -110,10 +127,10 @@ pub fn encode_png(pixels: &Pixels, max_side: Option<u32>) -> Result<Vec<u8>, Str
     let frame = frame.ok_or("no PNG frame")?;
     unsafe {
         frame.Initialize(None).map_err(error("frame"))?;
-        frame.SetSize(width, height).map_err(error("size"))?;
+        frame.SetSize(pixels.width, pixels.height).map_err(error("size"))?;
         let mut format = GUID_WICPixelFormat32bppPBGRA;
         frame.SetPixelFormat(&mut format).map_err(error("pixel format"))?;
-        frame.WriteSource(&source, std::ptr::null()).map_err(error("writing"))?;
+        frame.WriteSource(&bitmap, std::ptr::null()).map_err(error("writing"))?;
         frame.Commit().map_err(error("frame"))?;
         encoder.Commit().map_err(error("PNG"))?;
     }
