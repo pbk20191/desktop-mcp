@@ -7,6 +7,12 @@ use std::time::Duration;
 /// rather than freezing it (Swift port).
 pub const AX_MESSAGING_TIMEOUT: f32 = 0.5;
 
+/// How long an Electron window's page is waited for the first time it is read, and between looks. Chromium turns a
+/// page's accessibility on 2 s after the last request (kTwoSecondDelay in Electron's electron_application.mm);
+/// GitHub Desktop's page was there 2.2 to 2.3 s after the first Snapshot (2026-12-23).
+pub const PAGE_WAIT: Duration = Duration::from_millis(3000);
+pub const PAGE_LOOK: Duration = Duration::from_millis(100);
+
 /// A menu bar item whose menu is built only when it opens is pressed once, then its items are looked for this
 /// often, this many times (Swift port; Safari and Xcode take one or two polls).
 pub const MENU_POPULATE_POLL: Duration = Duration::from_millis(50);

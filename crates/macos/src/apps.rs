@@ -76,6 +76,22 @@ impl OnScreenWindow {
         screen.iter().find(|window| window.layer == NORMAL_LEVEL && window.pid != 0).map(|window| window.pid)
     }
 
+    /// Whether any part of a normal window of `pid` shows: other apps' normal windows in front do not cover all of
+    /// it. Looked at on a grid, so a sliver may be missed. Windows above the normal level do not count as covering:
+    /// many are see-through overlays.
+    pub fn shows(screen: &[OnScreenWindow], pid: i32) -> bool {
+        const GRID: usize = 24;
+        let normal: Vec<&OnScreenWindow> = screen.iter().filter(|w| w.layer == NORMAL_LEVEL).collect();
+        let contains = |w: &OnScreenWindow, x: f64, y: f64| (w.bounds.left..w.bounds.right).contains(&x) && (w.bounds.top..w.bounds.bottom).contains(&y);
+        let step = |from: f64, to: f64, i: usize| from + (to - from) * (i as f64 + 0.5) / GRID as f64;
+        normal.iter().enumerate().filter(|(_, w)| w.pid == pid).any(|(index, w)| {
+            (0..GRID * GRID).any(|i| {
+                let (x, y) = (step(w.bounds.left, w.bounds.right, i % GRID), step(w.bounds.top, w.bounds.bottom, i / GRID));
+                !normal[..index].iter().any(|above| above.pid != pid && contains(above, x, y))
+            })
+        })
+    }
+
     /// The window input at `point` reaches: the frontmost application window containing it, else the frontmost
     /// other one (the menu bar, the Dock). Application windows go first because the Dock keeps a click-through
     /// window over the whole screen. Without a point, the front window at the normal level, the one keys go to.

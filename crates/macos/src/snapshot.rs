@@ -4,13 +4,14 @@ use crate::apps::{OnScreenWindow, NORMAL_LEVEL};
 use crate::ax::{Element, Value};
 use crate::displays::DisplayInfo;
 use crate::secure_field;
-use crate::tuning::AX_MESSAGING_TIMEOUT;
+use crate::tuning::{AX_MESSAGING_TIMEOUT, PAGE_LOOK, PAGE_WAIT};
 use desktop_mcp_core::snapshot::{AppStatus, BoundingBox, Meta, State, TreeNode, TreeState, WindowView};
 use objc2::runtime::AnyObject;
-use objc2_app_kit::{NSApplicationActivationPolicy, NSWorkspace};
+use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 use objc2_core_foundation::{CFAttributedString, CFNumber};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
+use std::time::Instant;
 
 const FINDER: &str = "com.apple.finder";
 const BROWSERS: &[&str] =
@@ -638,14 +639,17 @@ fn desktop_correction(node: TreeNode, early: &Early, window_name: &str, clip: Op
     Some(node)
 }
 
-/// Iterative depth-first walk collecting interactive and scrollable nodes.
-fn traverse(root: &Element, window_name: &str, state: &mut TreeState, clip: Option<BoundingBox>, is_browser: bool) {
+/// Iterative depth-first walk collecting interactive and scrollable nodes; whether a web area with something in it
+/// was read.
+fn traverse(root: &Element, window_name: &str, state: &mut TreeState, clip: Option<BoundingBox>, is_browser: bool) -> bool {
+    let mut page = false;
     // With each element: whether its parent had a usable box. A collapsed wrapper directly inside a real container
     // is an overlay worth descending into; one inside another collapsed wrapper is far more likely hidden.
     let mut stack: Vec<(Element, bool)> = vec![(root.clone(), true)];
     while let Some((element, parent_box_ok)) = stack.pop() {
         let early = Early::read(&element);
         let role = early.role.as_str();
+        page |= role == "AXWebArea" && !early.children.is_empty();
         if early.hidden || PRUNABLE_ROLES.contains(&role) {
             continue;
         }
@@ -697,12 +701,15 @@ fn traverse(root: &Element, window_name: &str, state: &mut TreeState, clip: Opti
         }
         stack.extend(early.children.iter().rev().map(|c| (c.clone(), true)));
     }
+    page
 }
 
-fn traverse_windows(windows: &[Element], window_name: &str, state: &mut TreeState, is_browser: bool) {
+fn traverse_windows(windows: &[Element], window_name: &str, state: &mut TreeState, is_browser: bool) -> bool {
+    let mut page = false;
     for window in windows {
-        traverse(window, window_name, state, rect(window).map(bbox), is_browser);
+        page |= traverse(window, window_name, state, rect(window).map(bbox), is_browser);
     }
+    page
 }
 
 // MARK: Word nodes
@@ -856,10 +863,66 @@ fn bundles_with_menu_bar_extras(running: &[RunningApp]) -> Vec<String> {
     bundles
 }
 
-/// The nodes of one app; empty when it is not running.
-fn nodes(scan: &Scan, screen: &[OnScreenWindow], running: &[RunningApp]) -> TreeState {
-    let mut state = TreeState::default();
-    let Some(pid) = scan.pid.or_else(|| crate::apps::by_bundle_id(&scan.bundle_id)) else { return state };
+/// When each process was last asked for its whole tree.
+static ASKED: Mutex<BTreeMap<i32, Instant>> = Mutex::new(BTreeMap::new());
+
+/// The Electron processes whose page was read, or waited for in vain.
+static WAITED: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
+
+/// Asks `pid` for its whole tree, as VoiceOver does. Chromium apps turn a page's accessibility on 2 s after the last
+/// request, so asking again meanwhile would put it off: Snapshots called one after another would never see the page.
+fn ask_for_tree(pid: i32) {
+    let mut asked = ASKED.lock().unwrap();
+    if asked.get(&pid).is_some_and(|last| last.elapsed() < PAGE_WAIT) {
+        return;
+    }
+    asked.insert(pid, Instant::now());
+    drop(asked);
+    element(pid).set_bool("AXEnhancedUserInterface", true);
+}
+
+/// Whether `pid` is an Electron app, by the framework in its bundle.
+fn is_electron(pid: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .and_then(|app| app.bundleURL())
+        .and_then(|url| url.path())
+        .is_some_and(|path| std::path::Path::new(&path.to_string()).join("Contents/Frameworks/Electron Framework.framework").exists())
+}
+
+/// The nodes of one app, empty when it is not running, and whether it is an Electron app whose page is missing
+/// because no part of its window shows.
+///
+/// An Electron app's page is its whole interface. Until its accessibility is on (see [`ask_for_tree`]) a read finds
+/// the window's own buttons alone, so the first time the page is waited for: until it is there and has stopped
+/// growing, up to [`PAGE_WAIT`]. A window that is covered draws nothing, and its page does not come until it shows
+/// (a page read before stays readable), so that is not waited for. Browsers are left out: web pages are for the
+/// tools made for them.
+fn nodes(scan: &Scan, screen: &[OnScreenWindow], running: &[RunningApp]) -> (TreeState, bool) {
+    let Some(pid) = scan.pid.or_else(|| crate::apps::by_bundle_id(&scan.bundle_id)) else { return (TreeState::default(), false) };
+    let (mut state, mut page) = nodes_now(scan, pid, screen, running);
+    let part = scan.extras_only || scan.dialog_only || scan.desktop_only || scan.skip_windows;
+    if part || scan.is_browser || !is_electron(pid) {
+        return (state, false);
+    }
+    if !page && !OnScreenWindow::shows(screen, pid) {
+        return (state, true);
+    }
+    if WAITED.lock().unwrap().insert(pid) {
+        let started = Instant::now();
+        let mut growing = false;
+        while (growing || !page) && started.elapsed() < PAGE_WAIT {
+            std::thread::sleep(PAGE_LOOK);
+            let (again, has_page) = nodes_now(scan, pid, screen, running);
+            growing = again.interactive.len() > state.interactive.len();
+            (state, page) = (again, has_page);
+        }
+    }
+    (state, false)
+}
+
+/// One read of `pid`'s nodes, and whether a page with something in it was among them.
+fn nodes_now(scan: &Scan, pid: i32, screen: &[OnScreenWindow], running: &[RunningApp]) -> (TreeState, bool) {
+    let (mut state, mut page) = (TreeState::default(), false);
     let app = running.iter().find(|a| a.pid == pid).cloned().unwrap_or(RunningApp { pid, bundle_id: Some(scan.bundle_id.clone()), localized: None, english: None, regular: false, accessory: false, hidden: false, active: false });
     // Keep an unresponsive app from stalling the snapshot.
     let element = element(pid);
@@ -878,7 +941,7 @@ fn nodes(scan: &Scan, screen: &[OnScreenWindow], running: &[RunningApp]) -> Tree
                 traverse_windows(&[d.window], &name, &mut state, scan.is_browser);
             }
         }
-        return state;
+        return (state, page);
     }
     // Menus are scanned even while a dialog is up: AppKit keeps modal-safe items live.
     if !scan.desktop_only {
@@ -887,22 +950,22 @@ fn nodes(scan: &Scan, screen: &[OnScreenWindow], running: &[RunningApp]) -> Tree
         }
     }
     if scan.skip_windows {
-        return state;
+        return (state, page);
     }
     if let Some(d) = dialog(pid, &element, screen) {
         // The window behind a sheet or modal still reports itself enabled, but clicks on it do nothing: only the
         // dialog is walked.
-        traverse_windows(&[d.window], &name, &mut state, scan.is_browser);
+        page |= traverse_windows(&[d.window], &name, &mut state, scan.is_browser);
     } else if let Some(main) = child(&element, "AXMainWindow") {
         if let Some(r) = rect(&main) {
-            traverse(&main, &name, &mut state, Some(bbox(r)), scan.is_browser);
+            page |= traverse(&main, &name, &mut state, Some(bbox(r)), scan.is_browser);
         }
     } else {
         let all = windows(&element);
         let visible: Vec<Element> = all.iter().filter(|w| !w.attribute("AXMinimized").is_some_and(|v| v.is_true())).cloned().collect();
         if !visible.is_empty() {
             // Finder's desktop, for instance.
-            traverse_windows(&visible, &name, &mut state, scan.is_browser);
+            page |= traverse_windows(&visible, &name, &mut state, scan.is_browser);
         } else if all.is_empty() {
             // Windowless apps such as the Dock show their UI as top-level children.
             let scanned: Vec<Element> = [menu_bar, extras].into_iter().flatten().collect();
@@ -911,22 +974,23 @@ fn nodes(scan: &Scan, screen: &[OnScreenWindow], running: &[RunningApp]) -> Tree
             }
         }
     }
-    state
+    (state, page)
 }
 
 fn whole(bundle_id: &str) -> Scan {
     Scan { bundle_id: bundle_id.to_string(), pid: None, skip_menu_bar: false, skip_windows: false, is_browser: BROWSERS.contains(&bundle_id), desktop_only: false, extras_only: false, dialog_only: false }
 }
 
-/// Reads the scans concurrently, keeping their order.
-fn read(scans: Vec<Scan>, screen: &[OnScreenWindow], running: &[RunningApp]) -> TreeState {
+/// Reads the scans concurrently, keeping their order; whether a covered Electron window's page is missing.
+fn read(scans: Vec<Scan>, screen: &[OnScreenWindow], running: &[RunningApp]) -> (TreeState, bool) {
     let results = crate::main_loop::concurrent_map(scans, |scan| nodes(&scan, screen, running));
-    let mut state = TreeState::default();
-    for result in results {
+    let (mut state, mut covered) = (TreeState::default(), false);
+    for (result, page_missing) in results {
+        covered |= page_missing;
         state.interactive.extend(result.interactive);
         state.scrollable.extend(result.scrollable);
     }
-    state
+    (state, covered)
 }
 
 /// The elements of the processes `pids` alone, the frontmost process first; with them the box of the first main
@@ -938,7 +1002,7 @@ fn app_tree(pids: &[i32], owner: Option<i32>, running: &[RunningApp], screen: &[
     let (mut scans, mut window, mut off_screen) = (Vec::new(), None, false);
     for app in &apps {
         let element = element(app.pid);
-        element.set_bool("AXEnhancedUserInterface", true);
+        ask_for_tree(app.pid);
         let skip_windows = matches!(status(app, &element), AppStatus::Hidden | AppStatus::Minimized);
         off_screen |= skip_windows;
         if !skip_windows && window.is_none() {
@@ -946,13 +1010,16 @@ fn app_tree(pids: &[i32], owner: Option<i32>, running: &[RunningApp], screen: &[
         }
         scans.push(Scan { pid: Some(app.pid), skip_menu_bar: owner != Some(app.pid), skip_windows, ..whole(app.bundle_id.as_deref().unwrap_or_default()) });
     }
+    let (tree, covered) = read(scans, screen, running);
     let mut notes = Vec::new();
-    if off_screen && window.is_none() {
+    if covered {
+        notes.push("Other windows cover the app and its page cannot be read until it shows, so only the window's own controls are listed; bring it to the front with App switch, then call Snapshot again.".to_string());
+    } else if off_screen && window.is_none() {
         notes.push("The app is hidden or its windows are minimized, so none of their elements are listed; App switch brings it to the front.".to_string());
     } else if window.is_some() && !apps.iter().any(|a| front == Some(a.pid)) {
         notes.push("The app is not in front: another window may cover its elements, and its menu bar is not listed; App switch brings it to the front.".to_string());
     }
-    (read(scans, screen, running), window, notes)
+    (tree, window, notes)
 }
 
 fn tree(active: Option<&WindowView>, running: &[RunningApp], screen: &[OnScreenWindow], dialogs: &[Dialog]) -> TreeState {
@@ -960,7 +1027,7 @@ fn tree(active: Option<&WindowView>, running: &[RunningApp], screen: &[OnScreenW
     let mut scans: Vec<Scan> = Vec::new();
     if let Some(active) = active {
         if let Some(pid) = crate::apps::by_bundle_id(&active.bundle_id) {
-            Element::application(pid).set_bool("AXEnhancedUserInterface", true);
+            ask_for_tree(pid);
         }
         scans.push(whole(&active.bundle_id));
     }
@@ -994,7 +1061,7 @@ fn tree(active: Option<&WindowView>, running: &[RunningApp], screen: &[OnScreenW
             narrow(&mut scans, &bundle_id, &|s| s.dialog_only = true);
         }
     }
-    read(scans, screen, running)
+    read(scans, screen, running).0
 }
 
 fn format_scale(value: f64) -> String {

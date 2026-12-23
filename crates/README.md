@@ -84,6 +84,11 @@ and posts control+up, which fails on macOS 27.
 from every running process it names. A background app's menu bar is left out (it is not on screen), and so are the
 windows of a hidden or minimized app; a line under the coordinate space says so.
 
+An Electron app turns its page's accessibility on 2 s after it is first asked (and counts again when asked again
+meanwhile), so the first `Snapshot` of such an app waits for the page, up to 3 s; later ones do not. While other windows
+cover the app completely its page does not come at all: `Snapshot` does not wait then, and says to bring the app to the
+front. Browsers are left out.
+
 `OCR` (Vision) is listed only when included (`--include-tools OCR`, `[tools] include`, `DESKTOP_MCP_INCLUDE_TOOLS`).
 
 `Batch` (both platforms) runs up to 20 calls of the other enabled tools in order, through the server's own router,
