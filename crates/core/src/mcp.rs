@@ -65,6 +65,16 @@ pub trait Desktop: 'static {
     fn cursor_position(&self) -> (f64, f64);
     /// Whether keys typed now go to a password field: the focused element, or the one at the point.
     fn secure_input_at(&self, x: i64, y: i64) -> Pin<Box<dyn Future<Output = bool>>>;
+    /// Makes the window at the point the one input goes to, before a left click there, where a click on another would do
+    /// no more than that (macOS). An error when it cannot be: then nothing is clicked.
+    fn bring_forward(&self, _x: i64, _y: i64) -> Pin<Box<dyn Future<Output = Result<(), String>>>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+    /// Why text typed after a click at the point would not reach what is there; `None` when it does or the platform does
+    /// not tell.
+    fn typing_refusal(&self, _x: i64, _y: i64) -> Pin<Box<dyn Future<Output = Option<String>>>> {
+        Box::pin(std::future::ready(None))
+    }
     /// Selects a keyboard layout that passes Unicode events through when the current input source would compose
     /// them; returns what puts the previous one back, or `None` when nothing was switched.
     fn select_typing_layout(&self) -> Option<Box<dyn FnOnce()>>;
@@ -702,7 +712,7 @@ impl Server {
             if args.clicks == 0 {
                 crate::input::move_to(desktop, x, y);
             } else {
-                crate::input::click(desktop, x, y, args.button, args.clicks).await;
+                crate::input::click(desktop, x, y, args.button, args.clicks).await.map_err(ToolError)?;
             }
             delivered(desktop)?;
             let label = match args.clicks {
@@ -741,7 +751,7 @@ impl Server {
             };
             refuse(desktop, Some((x, y)))?;
             // Checked after the click and before typing: the text of a password field never comes back.
-            let secure = crate::input::type_at(desktop, x, y, &args.text, caret, args.clear, args.press_enter).await;
+            let secure = crate::input::type_at(desktop, x, y, &args.text, caret, args.clear, args.press_enter).await.map_err(ToolError)?;
             delivered(desktop)?;
             let window = crate::input::received_by(desktop, Some((x, y)));
             if secure {

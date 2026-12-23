@@ -156,8 +156,11 @@ pub fn move_to(desktop: &dyn Desktop, x: i64, y: i64) {
 
 /// Clicks `count` times (at least once) at a point. Each press carries its click state, so a count of 2 is a real
 /// double click.
-pub async fn click(desktop: &dyn Desktop, x: i64, y: i64, button: Button, count: i64) {
+pub async fn click(desktop: &dyn Desktop, x: i64, y: i64, button: Button, count: i64) -> Result<(), String> {
     let (px, py) = (x as f64, y as f64);
+    if button == Button::Left {
+        desktop.bring_forward(x, y).await?;
+    }
     move_to(desktop, x, y);
     for click in 1..=count.max(1) {
         desktop.post(Event::Down { x: px, y: py, button, click });
@@ -168,6 +171,7 @@ pub async fn click(desktop: &dyn Desktop, x: i64, y: i64, button: Button, count:
             pause(desktop, CLICK_GAP).await;
         }
     }
+    Ok(())
 }
 
 /// Drags with the left button from the pointer's position to the point, in 20 steps over half a second.
@@ -313,11 +317,14 @@ impl Drop for Restore {
     }
 }
 
-/// Clicks at the point, presses `caret` to place the caret, then types. Returns whether the text went into a password field, checked after the click
+/// Clicks at the point, presses `caret` to place the caret, then types; an error when the keys would not get there. Returns whether the text went into a password field, checked after the click
 /// (which moves focus) and before the first key.
-pub async fn type_at(desktop: &dyn Desktop, x: i64, y: i64, text: &str, caret: Option<&[&str]>, clear: bool, press_enter: bool) -> bool {
-    click(desktop, x, y, Button::Left, 1).await;
+pub async fn type_at(desktop: &dyn Desktop, x: i64, y: i64, text: &str, caret: Option<&[&str]>, clear: bool, press_enter: bool) -> Result<bool, String> {
+    click(desktop, x, y, Button::Left, 1).await?;
     pause(desktop, FOCUS_SETTLE).await;
+    if let Some(reason) = desktop.typing_refusal(x, y).await {
+        return Err(reason);
+    }
     let secure = desktop.secure_input_at(x, y).await;
     if clear {
         chord(desktop, desktop.editing_keys().select_all).await;
@@ -333,7 +340,7 @@ pub async fn type_at(desktop: &dyn Desktop, x: i64, y: i64, text: &str, caret: O
     if press_enter {
         key_press(desktop, "return", &[], HOLD).await;
     }
-    secure
+    Ok(secure)
 }
 
 // Where the caret goes before typing.

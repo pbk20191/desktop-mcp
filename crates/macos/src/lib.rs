@@ -16,6 +16,7 @@ pub mod ax;
 pub mod input;
 pub mod secure_field;
 pub mod acting;
+pub mod focus;
 pub mod apps;
 pub mod displays;
 pub mod windows;

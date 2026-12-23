@@ -1,5 +1,6 @@
 //! Acting on an element named rather than pointed at, through Accessibility: no pointer, no keyboard, no focus, so a
 //! window other windows cover works too. What an element does not take that way is left to the caller's click.
+use crate::focus::FIELD_ROLES;
 use crate::apps::OnScreenWindow;
 use crate::ax::{Element, Performed};
 use crate::snapshot::{ask_for_tree, dialog, is_electron, rect, Listed, Rect};
@@ -7,8 +8,6 @@ use crate::tuning::{AX_MESSAGING_TIMEOUT, FIELD_WAIT, LOOK_LIMIT, PAGE_LOOK, PAG
 use desktop_mcp_core::element::{Act, Acted, FoundElement, Target};
 use std::time::{Duration, Instant};
 
-/// Roles a text can be put in.
-const FIELD_ROLES: &[&str] = &["AXTextField", "AXTextArea", "AXComboBox"];
 /// Roles whose value is a state.
 const TOGGLES: &[&str] = &["AXCheckBox", "AXRadioButton", "AXSwitch", "AXToggle"];
 /// How many elements a refusal lists.

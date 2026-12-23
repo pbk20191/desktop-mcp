@@ -48,7 +48,9 @@ async fn select(desktop: Rc<dyn Desktop>, arguments: Map<String, Value>) -> Call
         CtrlUp(desktop.clone())
     });
     for (x, y) in &points {
-        click(desktop.as_ref(), *x, *y, Button::Left, 1).await;
+        if let Err(reason) = click(desktop.as_ref(), *x, *y, Button::Left, 1).await {
+            return failure(TOOL, reason);
+        }
     }
     drop(held);
     if let Some(reason) = desktop.take_input_failure() {
@@ -83,7 +85,10 @@ async fn edit(desktop: Rc<dyn Desktop>, arguments: Map<String, Value>) -> CallTo
     }
     let mut lines = Vec::new();
     for (x, y, text) in &fields {
-        let secure = type_at(desktop.as_ref(), *x, *y, text, None, true, false).await;
+        let secure = match type_at(desktop.as_ref(), *x, *y, text, None, true, false).await {
+            Ok(secure) => secure,
+            Err(reason) => return failure(TOOL, reason),
+        };
         let window = received_by(desktop.as_ref(), Some((*x, *y)));
         lines.push(if secure { format!("Typed {} characters into a secure field at ({x},{y}){window}.", text.chars().count()) } else { format!("Typed {text} at ({x},{y}){window}.") });
     }

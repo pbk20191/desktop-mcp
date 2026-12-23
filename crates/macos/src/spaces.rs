@@ -119,7 +119,7 @@ async fn try_create(desktop: &dyn Desktop, open_delay: f64, close_after: bool) -
             })
             .await;
             if let Some((x, y)) = centre {
-                input::click(desktop, x, y, input::Button::Left, 1).await;
+                input::click(desktop, x, y, input::Button::Left, 1).await?;
             }
             centre.is_some()
         };

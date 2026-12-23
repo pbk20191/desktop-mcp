@@ -46,6 +46,8 @@ pub struct FakeDesktop {
     /// What `act_on` answers, and what it was asked.
     pub acted: Option<Result<desktop_mcp_core::element::Acted, String>>,
     pub acts: RefCell<Vec<(desktop_mcp_core::element::Target, desktop_mcp_core::element::Act)>>,
+    pub stays_behind: Option<&'static str>,
+    pub typing_refusal: Option<&'static str>,
     /// What `text_burst` answers, when not 1.
     pub burst: Option<usize>,
     pub menu_requests: RefCell<Vec<(Option<String>, desktop_mcp_core::menu::Request)>>,
@@ -200,6 +202,12 @@ impl Desktop for FakeDesktop {
     fn secure_input_at(&self, _x: i64, _y: i64) -> Pin<Box<dyn Future<Output = bool>>> {
         let secure = self.secure_input;
         Box::pin(async move { secure })
+    }
+    fn bring_forward(&self, _x: i64, _y: i64) -> Pin<Box<dyn Future<Output = Result<(), String>>>> {
+        Box::pin(std::future::ready(self.stays_behind.map_or(Ok(()), |reason| Err(reason.to_string()))))
+    }
+    fn typing_refusal(&self, _x: i64, _y: i64) -> Pin<Box<dyn Future<Output = Option<String>>>> {
+        Box::pin(std::future::ready(self.typing_refusal.map(str::to_string)))
     }
     fn select_typing_layout(&self) -> Option<Box<dyn FnOnce()>> {
         let restored = self.layout_restored.clone();

@@ -19,6 +19,9 @@ pub const SCROLL_SETTLE: Duration = Duration::from_millis(150);
 pub const FIELD_WAIT: Duration = Duration::from_millis(2500);
 pub const TOGGLE_WAIT: Duration = Duration::from_millis(300);
 pub const VALUE_POLL: Duration = Duration::from_millis(20);
+/// How long a window behind may take to come forward before it is clicked.
+pub const FORWARD_WAIT: Duration = Duration::from_millis(1000);
+pub const FOCUS_POLL: Duration = Duration::from_millis(10);
 
 /// Characters typed as one event. 188 with Korean and emoji arrived whole in AppKit, WebKit and Electron fields, in 0.65 s
 /// and not 2.8 s; 32 were hardly faster (2026-12-23).

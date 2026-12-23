@@ -136,6 +136,14 @@ impl Desktop for MacDesktop {
         Box::pin(crate::main_loop::offload(move || crate::secure_field::at(x, y)))
     }
 
+    fn bring_forward(&self, x: i64, y: i64) -> Pin<Box<dyn Future<Output = Result<(), String>>>> {
+        Box::pin(crate::main_loop::offload(move || crate::focus::bring_forward(x, y)))
+    }
+
+    fn typing_refusal(&self, x: i64, y: i64) -> Pin<Box<dyn Future<Output = Option<String>>>> {
+        Box::pin(crate::main_loop::offload(move || crate::focus::typing_refusal(x, y)))
+    }
+
     fn select_typing_layout(&self) -> Option<Box<dyn FnOnce()>> {
         crate::input::select_typing_layout()
     }

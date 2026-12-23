@@ -175,3 +175,18 @@ fn text_typed_into_a_named_field_goes_around_all_it_holds() {
         assert!(desktop.posted.borrow().windows(2).any(|pair| pair == key(arrow, &[Modifier::Command])), "{caret}: {:?}", desktop.posted.borrow());
     }
 }
+
+#[test]
+fn nothing_is_typed_or_cleared_when_the_field_did_not_get_the_focus() {
+    let desktop = Rc::new(FakeDesktop { typing_refusal: Some("Nothing was typed."), ..FakeDesktop::default() });
+    assert_eq!(call(&desktop, "Type", json!({"loc": [1, 2], "text": "hi", "clear": true})), ["Error executing tool Type: Nothing was typed."]);
+    assert!(!desktop.posted.borrow().iter().any(|event| matches!(event, Event::Text(_) | Event::KeyDown { .. })));
+}
+
+#[test]
+fn nothing_is_clicked_or_typed_when_the_window_stays_behind() {
+    let desktop = Rc::new(FakeDesktop { stays_behind: Some("Nothing was clicked."), ..FakeDesktop::default() });
+    assert_eq!(call(&desktop, "Click", json!({"loc": [1, 2]})), ["Error executing tool Click: Nothing was clicked."]);
+    assert_eq!(call(&desktop, "Type", json!({"loc": [1, 2], "text": "hi"})), ["Error executing tool Type: Nothing was clicked."]);
+    assert!(desktop.posted.borrow().is_empty());
+}

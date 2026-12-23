@@ -101,6 +101,12 @@ telling the page, and does not tell it from a plain one. Text typed there still 
 new text only in the field being edited. More than one match is refused with where each is, and while a dialog is up only
 the dialog is searched. A row out of view is found by its exact name (2,000 rows take about 1 s).
 
+macOS may spend the first left click on a window behind on bringing it forward, and the page or view in it never hears of
+it: text typed next was lost, or replaced what another field of that window held. So the window at the point is brought
+forward and waited for before the one click; when it does not come, a dialog blocks it or its app does not answer, nothing
+is clicked. Type answers with an error, before any key, when the field clicked did
+not take the focus.
+
 An Electron app turns its page's accessibility on 2 s after it is first asked (and counts again when asked again
 meanwhile), so the first `Snapshot` of such an app waits for the page, up to 3 s; later ones do not. While other windows
 cover the app completely its page does not come at all: `Snapshot` does not wait then, and says to bring the app to the
