@@ -88,7 +88,7 @@ An Electron app turns its page's accessibility on 2 s after it is first asked (a
 meanwhile), so the first `Snapshot` of such an app waits for the page, up to 3 s; later ones do not. While other windows
 cover the app completely its page does not come at all: `Snapshot` does not wait then, and says to bring the app to the
 front. Browsers are left out. `Wait` for an element asks the app the same way, and finds the page's elements once they
-come.
+come; when it times out because no part of the window shows, it says so.
 
 `OCR` (Vision) is listed only when included (`--include-tools OCR`, `[tools] include`, `DESKTOP_MCP_INCLUDE_TOOLS`).
 

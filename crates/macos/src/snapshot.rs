@@ -981,6 +981,13 @@ fn whole(bundle_id: &str) -> Scan {
     Scan { bundle_id: bundle_id.to_string(), pid: None, skip_menu_bar: false, skip_windows: false, is_browser: BROWSERS.contains(&bundle_id), desktop_only: false, extras_only: false, dialog_only: false }
 }
 
+/// Whether one of `pids` is an Electron app whose page is missing because no part of its window shows: covered,
+/// hidden, minimized or on another Space (see [`nodes`]). Blocks: call it off the main thread.
+pub fn page_missing(pids: &[i32]) -> bool {
+    let (screen, running) = (OnScreenWindow::all(), running());
+    pids.iter().any(|&pid| is_electron(pid) && !OnScreenWindow::shows(&screen, pid) && !nodes_now(&Scan { skip_menu_bar: true, ..whole("") }, pid, &screen, &running).1)
+}
+
 /// Reads the scans concurrently, keeping their order; whether a covered Electron window's page is missing.
 fn read(scans: Vec<Scan>, screen: &[OnScreenWindow], running: &[RunningApp]) -> (TreeState, bool) {
     let results = crate::main_loop::concurrent_map(scans, |scan| nodes(&scan, screen, running));

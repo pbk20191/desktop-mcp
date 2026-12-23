@@ -204,6 +204,15 @@ impl Desktop for MacDesktop {
         Box::pin(crate::main_loop::offload(move || crate::element::find(&pids, title.as_deref(), role.as_deref(), deadline)))
     }
 
+    fn element_hint(&self, app: Option<&str>) -> Pin<Box<dyn Future<Output = Option<String>>>> {
+        // As `find_element`: the running apps are read here, on the main thread.
+        let pids = crate::element::pids(app, if app.is_none() { crate::menu::menu_bar_owner() } else { None });
+        Box::pin(crate::main_loop::offload(move || {
+            crate::snapshot::page_missing(&pids)
+                .then(|| "No part of the app's window shows, and its page cannot be read until it does; bring it to the front with App switch, then wait again.".to_string())
+        }))
+    }
+
     fn watch(&self, what: desktop_mcp_core::wait::Watch<'_>) -> desktop_mcp_core::wait::Changes {
         crate::observer::watch(what)
     }
