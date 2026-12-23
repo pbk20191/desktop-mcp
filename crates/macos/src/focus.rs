@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 /// The window server's layer of open menus.
 const MENU_LEVEL: i64 = 101;
+/// How far up a page is looked for.
+const MAX_DEPTH: usize = 60;
 /// Roles that take text.
 pub const FIELD_ROLES: &[&str] = &["AXTextField", "AXTextArea", "AXComboBox"];
 
@@ -102,7 +104,17 @@ pub fn typing_refusal(x: i64, y: i64) -> Option<String> {
         return Some(format!("Nothing was typed: the window at ({x},{y}) did not come to the front, and keys would go to another app."));
     }
     let is_field = |element: &Element| FIELD_ROLES.contains(&role(element).as_str());
-    let on_field = std::iter::successors(system.at(x as f64, y as f64), |inner| element(inner, "AXParent")).take(crate::secure_field::MAX_ANCESTORS).any(|element| is_field(&element));
+    let up = |from: Option<Element>| std::iter::successors(from, |inner| element(inner, "AXParent"));
+    let field = up(system.at(x as f64, y as f64)).take(crate::secure_field::MAX_ANCESTORS).find(is_field);
+    // A terminal's text area cannot be set either, and takes keys; it is in no page.
+    let tells = |field: &Element| match role(field).as_str() {
+        "AXTextField" => true,
+        "AXTextArea" => up(Some(field.clone())).take(MAX_DEPTH).any(|above| role(&above) == "AXWebArea"),
+        _ => false,
+    };
+    if field.as_ref().is_some_and(|field| field.settable("AXValue") == Some(false) && tells(field)) {
+        return Some(format!("Nothing was typed: the field at ({x},{y}) is read-only."));
+    }
     let focused = || element(&app, "AXFocusedUIElement").is_none_or(|focused| is_field(&focused));
-    (on_field && !until(TOGGLE_WAIT, focused)).then(|| format!("Nothing was typed: the field at ({x},{y}) did not take the focus."))
+    (field.is_some() && !until(TOGGLE_WAIT, focused)).then(|| format!("Nothing was typed: the field at ({x},{y}) did not take the focus."))
 }

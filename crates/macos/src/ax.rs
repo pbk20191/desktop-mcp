@@ -262,8 +262,14 @@ impl Element {
     }
 
     pub fn is_settable(&self, name: &str) -> bool {
+        self.settable(name) == Some(true)
+    }
+
+    /// As [`Self::is_settable`]; `None` when the app does not say.
+    pub fn settable(&self, name: &str) -> Option<bool> {
         let mut settable = 0u8;
-        unsafe { self.0.is_attribute_settable(&CFString::from_str(name), NonNull::from(&mut settable).cast()) == AXError::Success && settable != 0 }
+        let error = unsafe { self.0.is_attribute_settable(&CFString::from_str(name), NonNull::from(&mut settable).cast()) };
+        (error == AXError::Success).then_some(settable != 0)
     }
 
     fn set(&self, name: &str, value: &CFType) -> bool {

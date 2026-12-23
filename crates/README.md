@@ -104,8 +104,8 @@ the dialog is searched. A row out of view is found by its exact name (2,000 rows
 macOS may spend the first left click on a window behind on bringing it forward, and the page or view in it never hears of
 it: text typed next was lost, or replaced what another field of that window held. So the window at the point is brought
 forward and waited for before the one click; when it does not come, a dialog blocks it or its app does not answer, nothing
-is clicked. Type answers with an error, before any key, when the field clicked did
-not take the focus.
+is clicked. Type answers with an error, before any key, when the field clicked is
+read-only or did not take the focus.
 
 An Electron app turns its page's accessibility on 2 s after it is first asked (and counts again when asked again
 meanwhile), so the first `Snapshot` of such an app waits for the page, up to 3 s; later ones do not. While other windows
