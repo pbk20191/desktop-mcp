@@ -871,7 +871,7 @@ static WAITED: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
 
 /// Asks `pid` for its whole tree, as VoiceOver does. Chromium apps turn a page's accessibility on 2 s after the last
 /// request, so asking again meanwhile would put it off: Snapshots called one after another would never see the page.
-fn ask_for_tree(pid: i32) {
+pub(crate) fn ask_for_tree(pid: i32) {
     let mut asked = ASKED.lock().unwrap();
     if asked.get(&pid).is_some_and(|last| last.elapsed() < PAGE_WAIT) {
         return;
@@ -882,7 +882,7 @@ fn ask_for_tree(pid: i32) {
 }
 
 /// Whether `pid` is an Electron app, by the framework in its bundle.
-fn is_electron(pid: i32) -> bool {
+pub(crate) fn is_electron(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
         .and_then(|app| app.bundleURL())
         .and_then(|url| url.path())

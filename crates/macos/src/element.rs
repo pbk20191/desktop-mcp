@@ -43,11 +43,15 @@ pub fn pids(app: Option<&str>, owner: Option<i32>) -> Vec<i32> {
 }
 
 /// Walks each app's windows until an exact match, sharing one budget; else the first partial match. An app that
-/// does not answer is skipped. Blocks: call it off the main thread.
+/// does not answer is skipped. An Electron app is asked for its page, which comes some 2 s later, for a later look of
+/// the same wait. Blocks: call it off the main thread.
 pub fn find(pids: &[i32], title: Option<&str>, role: Option<&str>, deadline: Instant) -> Option<FoundElement> {
     let mut budget = MAX_ELEMENTS;
     let mut fallback = None;
     for &pid in pids {
+        if crate::snapshot::is_electron(pid) {
+            crate::snapshot::ask_for_tree(pid);
+        }
         let app = Element::application(pid);
         app.set_messaging_timeout(crate::tuning::AX_MESSAGING_TIMEOUT);
         let Some(windows) = app.elements("AXWindows") else { continue };
