@@ -68,11 +68,11 @@ pub async fn read(request: Request) -> Result<Vec<TextLine>, String> {
     let mut lines = Vec::new();
     let mut captured = false;
     for display in &displays {
-        let Some(png) = crate::screenshot::capture(display, &ids).await else { continue };
+        let Some(image) = crate::screenshot::capture(display, &ids).await else { continue };
         captured = true;
         let (frame, request) = (display.logical, request.clone());
         let found = crate::main_loop::offload(move || -> Result<Vec<TextLine>, String> {
-            let Some(shot) = (unsafe { CIImage::imageWithData(&NSData::with_bytes(&png)) }) else { return Ok(vec![]) };
+            let Some(shot) = (unsafe { CIImage::imageWithData(&NSData::with_bytes(&image)) }) else { return Ok(vec![]) };
             let extent = unsafe { shot.extent() };
             let size = (extent.size.width as usize, extent.size.height as usize);
             let Some(crop) = crop(frame, region, size) else { return Ok(vec![]) };
