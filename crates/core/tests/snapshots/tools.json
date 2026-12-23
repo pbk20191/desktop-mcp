@@ -126,7 +126,7 @@
       "readOnlyHint": false,
       "title": "Click"
     },
-    "description": "Performs mouse clicks at specified coordinates [x, y]. Supports button types: 'left' for selection/activation, 'right' for context menus, 'middle'. Supports clicks: 0=hover only, 1=single click, 2=double click. Take [x, y] from a Snapshot of what is in front, not from a window's frame: a point covered by another window acts on that window.",
+    "description": "Clicks an element by 'title' (its name in Snapshot; optionally 'role', its type there, and 'app', default the focused one), or the point 'loc' [x, y]. By title no Snapshot is needed, a single left click works without the pointer and behind other windows, and a row out of view is found by its exact name. Button: 'left', 'right' for context menus, 'middle'. Clicks: 0=hover only, 1=single click, 2=double click. Take [x, y] from a Snapshot of what is in front, not from a window's frame: a point covered by another window acts on that window.",
     "inputSchema": {
       "$defs": {
         "Button": {
@@ -140,6 +140,12 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "app": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "button": {
           "$ref": "#/$defs/Button",
           "default": "left"
@@ -154,12 +160,24 @@
             "format": "int64",
             "type": "integer"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
-      "required": [
-        "loc"
-      ],
       "type": "object"
     },
     "name": "Click"
@@ -478,7 +496,7 @@
       "readOnlyHint": false,
       "title": "Scroll"
     },
-    "description": "Scrolls at coordinates [x, y] or current mouse position if loc=None. Type: vertical (default) or horizontal. Direction: up/down for vertical, left/right for horizontal. wheel_times controls scroll amount.",
+    "description": "Scrolls at coordinates [x, y] or current mouse position if loc=None. Type: vertical (default) or horizontal. Direction: up/down for vertical, left/right for horizontal. wheel_times controls scroll amount. With 'title' (and optionally 'role' and 'app', default the focused one) instead, brings the element of that exact name into view, however far down its list, and returns where it is.",
     "inputSchema": {
       "$defs": {
         "ScrollDirection": {
@@ -500,6 +518,12 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "app": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "direction": {
           "$ref": "#/$defs/ScrollDirection",
           "default": "down"
@@ -511,6 +535,18 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -695,7 +731,7 @@
       "readOnlyHint": false,
       "title": "Type"
     },
-    "description": "Types text at specified coordinates [x, y]. Set clear=True to clear existing text first. Set press_enter=True to submit after typing. Set caret_position to 'start', 'end', or 'idle' (default). Take [x, y] from a Snapshot of what is in front, not from a window's frame: a point covered by another window acts on that window.",
+    "description": "Types text into a field by 'title' (its name in Snapshot, label or placeholder; optionally 'role' and 'app', default the focused one), or at the point 'loc' [x, y]. By title the text is put in the field at once, without the keyboard and behind other windows, after what it holds unless clear=True; if the app ignores text put in that way, use loc. Set clear=True to clear existing text first. Set press_enter=True to submit after typing. Set caret_position to 'start', 'end', or 'idle' (default). Take [x, y] from a Snapshot of what is in front, not from a window's frame: a point covered by another window acts on that window.",
     "inputSchema": {
       "$defs": {
         "Caret": {
@@ -709,6 +745,12 @@
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "app": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "caret_position": {
           "$ref": "#/$defs/Caret",
           "default": "idle"
@@ -722,18 +764,32 @@
             "format": "int64",
             "type": "integer"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "press_enter": {
           "default": false,
           "type": "boolean"
         },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "text": {
           "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "loc",
         "text"
       ],
       "type": "object"

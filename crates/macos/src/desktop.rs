@@ -192,6 +192,21 @@ impl Desktop for MacDesktop {
         })
     }
 
+    fn text_burst(&self) -> usize {
+        crate::tuning::TEXT_BURST
+    }
+
+    fn act_on(&self, target: desktop_mcp_core::element::Target, act: desktop_mcp_core::element::Act) -> Pin<Box<dyn Future<Output = Result<desktop_mcp_core::element::Acted, String>>>> {
+        // As `find_element`: the running apps and the menu bar owner are read here, on the main thread.
+        let owner = crate::menu::menu_bar_owner();
+        let pids = target.app.as_deref().map(|app| crate::element::pids(Some(app), None)).unwrap_or_default();
+        if let (Some(app), true) = (&target.app, pids.is_empty()) {
+            let error = format!("Application '{app}' not found.");
+            return Box::pin(async move { Err(error) });
+        }
+        Box::pin(crate::main_loop::offload(move || crate::acting::act_on(pids, owner, &target, &act)))
+    }
+
     fn create_space(&self, open_delay: f64, close_after: bool) -> Pin<Box<dyn Future<Output = String> + '_>> {
         Box::pin(crate::spaces::create(self, open_delay, close_after))
     }

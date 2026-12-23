@@ -41,9 +41,9 @@ const PRUNABLE_ROLES: &[&str] = &[
 /// answer up to four times: as its name, value and selection and as its scroll area's name.
 const TEXT_CHARS: usize = 200;
 const CUT_NOTE: &str = "The element list was cut short: an app took too long to read, so some of its elements are missing.";
-/// Words reported per text area; each costs an AXBoundsForRange round trip.
 /// Tables with fewer rows are read whole.
 const MANY_ROWS: usize = 50;
+/// Words reported per text area; each costs an AXBoundsForRange round trip.
 const MAX_WORDS_PER_ELEMENT: usize = 200;
 
 fn window_control_name(subrole: &str) -> Option<&'static str> {
@@ -82,7 +82,7 @@ impl Attrs {
     }
 }
 
-type Rect = (f64, f64, f64, f64); // left, top, right, bottom
+pub type Rect = (f64, f64, f64, f64); // left, top, right, bottom
 
 fn rect_of(attrs: &Attrs) -> Option<Rect> {
     match (attrs.get("AXPosition"), attrs.get("AXSize")) {
@@ -91,7 +91,7 @@ fn rect_of(attrs: &Attrs) -> Option<Rect> {
     }
 }
 
-fn rect(element: &Element) -> Option<Rect> {
+pub(crate) fn rect(element: &Element) -> Option<Rect> {
     rect_of(&Attrs::read(element, &["AXPosition", "AXSize"]))
 }
 
@@ -171,9 +171,9 @@ fn status(app: &RunningApp, element: &Element) -> AppStatus {
 }
 
 /// The sheet or modal window blocking an app.
-struct Dialog {
+pub(crate) struct Dialog {
     pid: i32,
-    window: Element,
+    pub(crate) window: Element,
     /// Stacked above every normal window, whichever app is active.
     floating: bool,
     /// Its app is the active one.
@@ -205,14 +205,17 @@ impl Dialog {
     }
 }
 
-fn same_frame((l, t, r, b): Rect, bounds: &crate::apps::Rect) -> bool {
-    (l - bounds.left).abs() <= 1.0 && (t - bounds.top).abs() <= 1.0 && ((r - l) - (bounds.right - bounds.left)).abs() <= 1.0 && ((b - t) - (bounds.bottom - bounds.top)).abs() <= 1.0
+/// Whether the window server's `bounds` are a window's own frame, or that with an even margin around it: macOS 27 lists an
+/// alert's shadow (75 points on each side, 2026-12-23) in place of the alert.
+pub fn frames((l, t, r, b): Rect, bounds: &crate::apps::Rect) -> bool {
+    let (left, top, right, bottom) = (l - bounds.left, t - bounds.top, bounds.right - r, bounds.bottom - b);
+    (left - right).abs() <= 1.0 && (top - bottom).abs() <= 1.0 && (left - top).abs() <= 1.0 && (-1.0..=100.0).contains(&left)
 }
 
 /// The app's dialog, found by walking its on-screen windows front to back and matching each to its AX window by
-/// frame. AXModal covers an app's own alerts; system prompts say so by subrole. (Subrole AXDialog alone is not
+/// number, else by frame. AXModal covers an app's own alerts; system prompts say so by subrole. (Subrole AXDialog alone is not
 /// trusted: Chrome reports it on ordinary windows.)
-fn dialog(pid: i32, element: &Element, screen: &[OnScreenWindow]) -> Option<Dialog> {
+pub(crate) fn dialog(pid: i32, element: &Element, screen: &[OnScreenWindow]) -> Option<Dialog> {
     let own: Vec<&OnScreenWindow> = screen.iter().filter(|w| w.pid == pid && w.is_application()).collect();
     if own.is_empty() {
         return None;
@@ -223,7 +226,10 @@ fn dialog(pid: i32, element: &Element, screen: &[OnScreenWindow]) -> Option<Dial
         (w, r)
     }).collect();
     for entry in own {
-        let Some((window, _)) = ax_windows.iter().find(|(_, r)| r.is_some_and(|r| same_frame(r, &entry.bounds))) else { continue };
+        let own_number = |window: &Element| crate::windows::number(window).map(i64::from);
+        let by_number = ax_windows.iter().find(|(window, _)| own_number(window) == Some(entry.window_id));
+        let by_frame = || ax_windows.iter().find(|(window, r)| r.is_some_and(|r| frames(r, &entry.bounds)) && !own_number(window).is_some_and(|number| screen.iter().any(|w| w.window_id == number)));
+        let Some((window, _)) = by_number.or_else(by_frame) else { continue };
         let floating = entry.layer > NORMAL_LEVEL;
         let attrs = Attrs::read(window, &["AXModal", "AXSubrole"]);
         if attrs.is_true("AXModal") || attrs.text("AXSubrole") == "AXSystemDialog" {
@@ -371,6 +377,14 @@ impl Early {
     /// A password field, or an element whose role could not be read (fail closed: its value is never fetched).
     fn is_secure(&self) -> bool {
         self.role.is_empty() || secure_field::is_secure(Some(&self.role), Some(&self.subrole))
+    }
+
+    /// Whether `element`, which this was read of, is one a user acts on.
+    fn is_interactive(&self, element: &Element, enabled: bool) -> bool {
+        let role = self.role.as_str();
+        let has_role = INTERACTIVE_ROLES.contains(&role) || role == "AXImage";
+        let has_list_title = role == "AXList" && element.attribute("AXTitle").is_some_and(|t| !t.text().is_empty());
+        (has_role && enabled) || !self.help.is_empty() || self.has_popup || self.has_index || self.title_element.is_some() || INTERACTIVE_SUBROLES.contains(&self.subrole.as_str()) || has_list_title
     }
 }
 
@@ -671,17 +685,32 @@ pub fn rows_within(count: usize, top: i64, bottom: i64, mut edges: impl FnMut(us
     Some(start.saturating_sub(1)..(end + 1).min(count).max(start))
 }
 
+/// The rows of a long table, which its `children` begin with; its columns and header follow.
+fn many_rows(table: &Element, children: &[Element]) -> Option<Vec<Element>> {
+    if children.len() < MANY_ROWS {
+        return None;
+    }
+    let rows = table.elements("AXRows").unwrap_or_default();
+    (rows.len() >= MANY_ROWS && rows.len() <= children.len() && rows.first() == children.first() && rows.last() == children.get(rows.len() - 1)).then_some(rows)
+}
+
+/// The first text in a table's cell, as Snapshot names the cell.
+fn cell_text(cell: &Element) -> Option<String> {
+    let mut current = cell.clone();
+    for _ in 0..8 {
+        let a = Attrs::read(&current, &["AXRole", "AXChildren"]);
+        if a.text("AXRole") == "AXStaticText" {
+            return current.attribute("AXValue").map(|value| value.describe());
+        }
+        current = a.get("AXChildren")?.elements().into_iter().next()?;
+    }
+    None
+}
+
 /// Leaves out of a long table's `children` the rows outside `shown`: IntelliJ's commit log has 28,394, each a round
 /// trip to the app (2026-12-23). By their places, as `AXVisibleRows` is empty there.
 fn drop_unseen_rows(table: &Element, children: &mut Vec<Element>, shown: &BoundingBox) {
-    if children.len() < MANY_ROWS {
-        return;
-    }
-    let rows = table.elements("AXRows").unwrap_or_default();
-    // The rows come first, then a table's columns and header.
-    if rows.len() < MANY_ROWS || rows.len() > children.len() || rows.first() != children.first() || rows.last() != children.get(rows.len() - 1) {
-        return;
-    }
+    let Some(rows) = many_rows(table, children) else { return };
     let edges = |index: usize| rect(&rows[index]).filter(|r| r.3 > r.1).map(|r| (r.1 as i64, r.3 as i64));
     if let Some(seen) = rows_within(rows.len(), shown.top, shown.bottom, edges) {
         children.drain(seen.end..rows.len());
@@ -702,7 +731,7 @@ fn traverse(root: &Element, window_name: &str, found: &mut Found, clip: Option<B
         let mut early = Early::read(&element);
         let role = early.role.as_str();
         found.page |= role == "AXWebArea" && !early.children.is_empty();
-        if early.hidden || PRUNABLE_ROLES.contains(&role) {
+        if early.hidden || skipped(role) {
             continue;
         }
         let Some(r) = early.rect else {
@@ -714,10 +743,7 @@ fn traverse(root: &Element, window_name: &str, found: &mut Found, clip: Option<B
         if role == "AXMenu" && !visible {
             continue;
         }
-        let has_role = INTERACTIVE_ROLES.contains(&role) || role == "AXImage";
-        let has_list_title = role == "AXList" && element.attribute("AXTitle").is_some_and(|t| !t.text().is_empty());
-        let interactive = visible
-            && ((has_role && early.enabled) || !early.help.is_empty() || early.has_popup || early.has_index || early.title_element.is_some() || INTERACTIVE_SUBROLES.contains(&early.subrole.as_str()) || has_list_title);
+        let interactive = visible && early.is_interactive(&element, early.enabled);
         let mut b = bbox(r);
         if let Some(clip) = &clip {
             b = clip.intersection(&b);
@@ -757,6 +783,93 @@ fn traverse(root: &Element, window_name: &str, found: &mut Found, clip: Option<B
         }
         stack.extend(early.children.into_iter().rev().map(|c| (c, true)));
     }
+}
+
+/// Whether nothing under an element of this role is listed. While the screen is locked an app gives itself as its
+/// window, and a walk would never end.
+fn skipped(role: &str) -> bool {
+    PRUNABLE_ROLES.contains(&role) || role == "AXApplication"
+}
+
+/// An element as [`elements`] gives it.
+pub(crate) struct Listed {
+    pub element: Element,
+    /// Role and name as Snapshot lists them.
+    pub role: String,
+    pub name: String,
+    /// What else it may be called: a field's label and placeholder, whatever it holds.
+    pub names: Vec<String>,
+    pub rect: Rect,
+    pub enabled: bool,
+    pub secure: bool,
+    /// Snapshot lists it (when it is enabled); else it is text.
+    pub interactive: bool,
+}
+
+/// Gives `take` the named elements under `root`, disabled ones and texts too: those in view, or with `whole` all of its
+/// lists and pages, of a long table then only the cells `wanted` by name. Whether a web area with something in it was
+/// read. Stops at `deadline`.
+pub(crate) fn elements(root: &Element, whole: bool, deadline: Instant, wanted: &dyn Fn(&str) -> bool, take: &mut dyn FnMut(Listed)) -> bool {
+    let clip = if whole { None } else { rect(root).map(bbox) };
+    let mut page = false;
+    let mut stack = vec![(root.clone(), true)];
+    while let Some((element, parent_box_ok)) = stack.pop() {
+        if Instant::now() >= deadline {
+            break;
+        }
+        let mut early = Early::read(&element);
+        let role = early.role.clone();
+        page |= role == "AXWebArea" && !early.children.is_empty();
+        if early.hidden || skipped(&role) {
+            continue;
+        }
+        let Some(r) = early.rect else {
+            stack.extend(early.children.into_iter().rev().map(|c| (c, parent_box_ok)));
+            continue;
+        };
+        let visible = r.2 - r.0 > 1.0 && r.3 - r.1 > 1.0;
+        if role == "AXMenu" && !visible {
+            continue;
+        }
+        if let Some(clip) = &clip {
+            let b = clip.intersection(&bbox(r));
+            if b.width == 0 || b.height == 0 {
+                if parent_box_ok && !(role == "AXRow" && visible) {
+                    stack.extend(early.children.into_iter().rev().map(|c| (c, false)));
+                }
+                continue;
+            }
+            if role == "AXTable" || role == "AXOutline" {
+                drop_unseen_rows(&element, &mut early.children, &b);
+            }
+        } else if role == "AXTable" || role == "AXOutline" {
+            if let Some(rows) = many_rows(&element, &early.children) {
+                early.children.drain(..rows.len());
+                for cell in rows.iter().take_while(|_| Instant::now() < deadline).flat_map(Element::children) {
+                    let Some(name) = cell_text(&cell).filter(|name| wanted(name)) else { continue };
+                    let Some(rect) = rect(&cell) else { continue };
+                    take(Listed { element: cell, role: "AXCell".into(), names: vec![name.clone()], name, rect, enabled: true, secure: false, interactive: true });
+                }
+            }
+        }
+        let interactive = early.is_interactive(&element, true);
+        // Chromium cuts what is scrolled out of view to a line.
+        let there = visible || (whole && (r.2 - r.0 > 1.0 || r.3 - r.1 > 1.0));
+        if there && (interactive || role == "AXStaticText" || role == "AXHeading") {
+            let secure = early.is_secure();
+            let late = Late::read(&element, Some(&role), secure);
+            let linked = early.title_element.as_ref().and_then(linked_title);
+            let mut names = vec![late.title.clone(), late.description.clone(), late.placeholder.clone().unwrap_or_default(), linked.clone().unwrap_or_default()];
+            if let Some(node) = desktop_correction(describe(&early, late, linked, bbox(r), ""), &early, "", None) {
+                names.insert(0, node.name.clone());
+                // A field without a label is listed by what it holds.
+                let name = names[1..].iter().find(|name| !name.is_empty() && TEXT_INPUT_ROLES.contains(&role.as_str())).cloned().unwrap_or(node.name);
+                take(Listed { element: element.clone(), role, name, names, rect: r, enabled: early.enabled, secure, interactive });
+            }
+        }
+        stack.extend(early.children.into_iter().rev().map(|c| (c, true)));
+    }
+    page
 }
 
 fn traverse_windows(windows: &[Element], window_name: &str, found: &mut Found, is_browser: bool) {

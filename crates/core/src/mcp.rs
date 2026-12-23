@@ -389,7 +389,7 @@ fn one() -> i64 {
     1
 }
 
-const NO_TARGET: &str = "Pass loc [x, y], or on Windows the element's title.";
+const NO_TARGET: &str = "Pass loc [x, y] or the element's title.";
 
 /// Where a tool acts: at a point, or on the element named.
 enum Place {
@@ -411,16 +411,12 @@ fn center(element: &crate::element::FoundElement) -> (i64, i64) {
     (element.center.0.round() as i64, element.center.1.round() as i64)
 }
 
-// `title`, `role` and `app` name an element instead of `loc`: listed by the platforms that offer it.
+// `title`, `role` and `app` name an element instead of `loc`.
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 struct ClickArgs {
-    #[schemars(with = "Vec<i64>")]
     loc: Option<Vec<i64>>,
-    #[schemars(skip)]
     title: Option<String>,
-    #[schemars(skip)]
     role: Option<String>,
-    #[schemars(skip)]
     app: Option<String>,
     #[serde(default)]
     button: Button,
@@ -430,13 +426,9 @@ struct ClickArgs {
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 struct TypeArgs {
-    #[schemars(with = "Vec<i64>")]
     loc: Option<Vec<i64>>,
-    #[schemars(skip)]
     title: Option<String>,
-    #[schemars(skip)]
     role: Option<String>,
-    #[schemars(skip)]
     app: Option<String>,
     text: String,
     #[serde(default)]
@@ -468,11 +460,8 @@ enum ScrollDirection {
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 struct ScrollArgs {
     loc: Option<Vec<i64>>,
-    #[schemars(skip)]
     title: Option<String>,
-    #[schemars(skip)]
     role: Option<String>,
-    #[schemars(skip)]
     app: Option<String>,
     #[serde(default, rename = "type")]
     kind: ScrollType,
@@ -691,7 +680,7 @@ impl Server {
 
     #[tool(
         name = "Click",
-        description = "Performs mouse clicks at specified coordinates [x, y]. Supports button types: 'left' for selection/activation, 'right' for context menus, 'middle'. Supports clicks: 0=hover only, 1=single click, 2=double click. Take [x, y] from a Snapshot of what is in front, not from a window's frame: a point covered by another window acts on that window.",
+        description = "Clicks an element by 'title' (its name in Snapshot; optionally 'role', its type there, and 'app', default the focused one), or the point 'loc' [x, y]. By title no Snapshot is needed, a single left click works without the pointer and behind other windows, and a row out of view is found by its exact name. Button: 'left', 'right' for context menus, 'middle'. Clicks: 0=hover only, 1=single click, 2=double click. Take [x, y] from a Snapshot of what is in front, not from a window's frame: a point covered by another window acts on that window.",
         annotations(title = "Click", read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
     )]
     async fn click(&self, Parameters(args): Parameters<ClickArgs>, cancellation: CancellationToken) -> CallToolResult {
@@ -729,7 +718,7 @@ impl Server {
 
     #[tool(
         name = "Type",
-        description = "Types text at specified coordinates [x, y]. Set clear=True to clear existing text first. Set press_enter=True to submit after typing. Set caret_position to 'start', 'end', or 'idle' (default). Take [x, y] from a Snapshot of what is in front, not from a window's frame: a point covered by another window acts on that window.",
+        description = "Types text into a field by 'title' (its name in Snapshot, label or placeholder; optionally 'role' and 'app', default the focused one), or at the point 'loc' [x, y]. By title the text is put in the field at once, without the keyboard and behind other windows, after what it holds unless clear=True; if the app ignores text put in that way, use loc. Set clear=True to clear existing text first. Set press_enter=True to submit after typing. Set caret_position to 'start', 'end', or 'idle' (default). Take [x, y] from a Snapshot of what is in front, not from a window's frame: a point covered by another window acts on that window.",
         annotations(title = "Type", read_only_hint = false, destructive_hint = true, idempotent_hint = false, open_world_hint = false)
     )]
     async fn type_text(&self, Parameters(args): Parameters<TypeArgs>, cancellation: CancellationToken) -> CallToolResult {
@@ -737,21 +726,22 @@ impl Server {
         run_tool("Type", cancellation, async move {
             let place = place(args.loc.as_deref(), args.title, args.role, args.app)?;
             crate::input::require_accessibility(desktop).map_err(ToolError)?;
-            let (x, y) = match place {
-                Place::Point(x, y) => (x, y),
+            let editing = desktop.editing_keys();
+            let ((x, y), caret) = match place {
+                Place::Point(x, y) => ((x, y), editing.at_point(args.caret_position)),
                 Place::Element(target) => {
                     // Enter, tabs and line breaks are keys, which go to the focused field only.
                     let keys = args.press_enter || args.text.contains(['\r', '\n', '\t']);
                     let act = if keys { Act::Point } else { Act::SetText { text: args.text.clone(), clear: args.clear, at_start: args.caret_position == Caret::Start } };
                     match desktop.act_on(target, act).await.map_err(ToolError)? {
                         Acted::Done(done) => return Ok(format!("{done}.")),
-                        Acted::At(element) => center(&element),
+                        Acted::At(element) => (center(&element), editing.in_field(args.caret_position)),
                     }
                 }
             };
             refuse(desktop, Some((x, y)))?;
             // Checked after the click and before typing: the text of a password field never comes back.
-            let secure = crate::input::type_at(desktop, x, y, &args.text, args.caret_position, args.clear, args.press_enter).await;
+            let secure = crate::input::type_at(desktop, x, y, &args.text, caret, args.clear, args.press_enter).await;
             delivered(desktop)?;
             let window = crate::input::received_by(desktop, Some((x, y)));
             if secure {
@@ -764,7 +754,7 @@ impl Server {
 
     #[tool(
         name = "Scroll",
-        description = "Scrolls at coordinates [x, y] or current mouse position if loc=None. Type: vertical (default) or horizontal. Direction: up/down for vertical, left/right for horizontal. wheel_times controls scroll amount.",
+        description = "Scrolls at coordinates [x, y] or current mouse position if loc=None. Type: vertical (default) or horizontal. Direction: up/down for vertical, left/right for horizontal. wheel_times controls scroll amount. With 'title' (and optionally 'role' and 'app', default the focused one) instead, brings the element of that exact name into view, however far down its list, and returns where it is.",
         annotations(title = "Scroll", read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
     async fn scroll(&self, Parameters(args): Parameters<ScrollArgs>, cancellation: CancellationToken) -> CallToolResult {

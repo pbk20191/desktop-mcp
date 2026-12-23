@@ -177,7 +177,6 @@
             ]
           }
         },
-        "required": [],
         "type": "object"
       },
       "name": "Click"

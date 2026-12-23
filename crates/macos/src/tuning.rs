@@ -11,6 +11,19 @@ pub const AX_MESSAGING_TIMEOUT: f32 = 0.5;
 /// Chrome took 0.07 to 0.5 s (2026-12-23); the same limit as on Windows.
 pub const READ_LIMIT: Duration = Duration::from_secs(4);
 
+/// Acting on an element by name: how long looking for it may take over all of the app's windows; after scrolling, before
+/// its place is read; how long a field may take to show its text and a check box its state, and between looks (the
+/// limits Windows uses, where they were measured; 2026-12-23).
+pub const LOOK_LIMIT: Duration = Duration::from_secs(8);
+pub const SCROLL_SETTLE: Duration = Duration::from_millis(150);
+pub const FIELD_WAIT: Duration = Duration::from_millis(2500);
+pub const TOGGLE_WAIT: Duration = Duration::from_millis(300);
+pub const VALUE_POLL: Duration = Duration::from_millis(20);
+
+/// Characters typed as one event. 188 with Korean and emoji arrived whole in AppKit, WebKit and Electron fields, in 0.65 s
+/// and not 2.8 s; 32 were hardly faster (2026-12-23).
+pub const TEXT_BURST: usize = 20;
+
 /// How long an Electron window's page is waited for the first time it is read, and between looks. Chromium turns a
 /// page's accessibility on 2 s after the last request (kTwoSecondDelay in Electron's electron_application.mm);
 /// GitHub Desktop's page was there 2.2 to 2.3 s after the first Snapshot (2026-12-23).

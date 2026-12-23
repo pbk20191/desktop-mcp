@@ -94,6 +94,13 @@ coordinates map to the screen.
 Of a table with 50 rows or more, only the rows in view are read, and one app's elements are read for at most 4 s; a
 line says when that cut the list short.
 
+`Click`, `Type` and `Scroll` take an element's `title` (and `role`, `app`) in place of `loc`. A left click and text then go
+through Accessibility, without the pointer or the keyboard, so the window may be covered; an element that takes no such
+call is clicked where it shows. So is a field of several lines in a web page: Chromium changes a rich text field without
+telling the page, and does not tell it from a plain one. Text typed there still goes after all the field holds. A field is given its window's focus first, since AppKit reports a
+new text only in the field being edited. More than one match is refused with where each is, and while a dialog is up only
+the dialog is searched. A row out of view is found by its exact name (2,000 rows take about 1 s).
+
 An Electron app turns its page's accessibility on 2 s after it is first asked (and counts again when asked again
 meanwhile), so the first `Snapshot` of such an app waits for the page, up to 3 s; later ones do not. While other windows
 cover the app completely its page does not come at all: `Snapshot` does not wait then, and says to bring the app to the

@@ -36,15 +36,40 @@ pub enum Modifier {
     Meta,
 }
 
-/// The chords Type uses to clear a field and to move the caret to its start or end.
+/// The chords Type uses to clear a field and to move the caret: in the line clicked, or in the whole text.
 pub struct EditingKeys {
     pub select_all: &'static [&'static str],
     pub line_start: &'static [&'static str],
     pub line_end: &'static [&'static str],
+    pub text_start: &'static [&'static str],
+    pub text_end: &'static [&'static str],
 }
 
-/// macOS's: command+a, command+left, command+right.
-pub const MAC_EDITING: EditingKeys = EditingKeys { select_all: &["command", "a"], line_start: &["command", "left"], line_end: &["command", "right"] };
+impl EditingKeys {
+    /// What to press after a click at a point, which has put the caret there.
+    pub fn at_point(&self, caret: Caret) -> Option<&'static [&'static str]> {
+        match caret {
+            Caret::Start => Some(self.line_start),
+            Caret::Idle => None,
+            Caret::End => Some(self.line_end),
+        }
+    }
+
+    /// What to press in a field given by name: where in it the click landed means nothing, so the text goes after what it
+    /// holds.
+    pub fn in_field(&self, caret: Caret) -> Option<&'static [&'static str]> {
+        Some(if caret == Caret::Start { self.text_start } else { self.text_end })
+    }
+}
+
+/// macOS's: command with a and the arrows.
+pub const MAC_EDITING: EditingKeys = EditingKeys {
+    select_all: &["command", "a"],
+    line_start: &["command", "left"],
+    line_end: &["command", "right"],
+    text_start: &["command", "up"],
+    text_end: &["command", "down"],
+};
 
 /// One input event. Coordinates are the platform's input points (top-left origin of the main display).
 #[derive(Clone, Debug, PartialEq)]
@@ -288,9 +313,9 @@ impl Drop for Restore {
     }
 }
 
-/// Clicks at the point, then types. Returns whether the text went into a password field, checked after the click
+/// Clicks at the point, presses `caret` to place the caret, then types. Returns whether the text went into a password field, checked after the click
 /// (which moves focus) and before the first key.
-pub async fn type_at(desktop: &dyn Desktop, x: i64, y: i64, text: &str, caret: Caret, clear: bool, press_enter: bool) -> bool {
+pub async fn type_at(desktop: &dyn Desktop, x: i64, y: i64, text: &str, caret: Option<&[&str]>, clear: bool, press_enter: bool) -> bool {
     click(desktop, x, y, Button::Left, 1).await;
     pause(desktop, FOCUS_SETTLE).await;
     let secure = desktop.secure_input_at(x, y).await;
@@ -300,16 +325,9 @@ pub async fn type_at(desktop: &dyn Desktop, x: i64, y: i64, text: &str, caret: C
         chord(desktop, &["delete"]).await;
         pause(desktop, CLEAR_SETTLE).await;
     }
-    match caret {
-        Caret::Start => {
-            chord(desktop, desktop.editing_keys().line_start).await;
-            pause(desktop, CARET_SETTLE).await;
-        }
-        Caret::End => {
-            chord(desktop, desktop.editing_keys().line_end).await;
-            pause(desktop, CARET_SETTLE).await;
-        }
-        Caret::Idle => {}
+    if let Some(keys) = caret {
+        chord(desktop, keys).await;
+        pause(desktop, CARET_SETTLE).await;
     }
     type_text(desktop, text).await;
     if press_enter {

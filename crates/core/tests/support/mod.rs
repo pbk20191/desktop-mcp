@@ -176,7 +176,7 @@ impl Desktop for FakeDesktop {
         !self.untrusted
     }
     fn editing_keys(&self) -> &'static desktop_mcp_core::input::EditingKeys {
-        const WINDOWS: desktop_mcp_core::input::EditingKeys = desktop_mcp_core::input::EditingKeys { select_all: &["ctrl", "a"], line_start: &["ctrl", "home"], line_end: &["ctrl", "end"] };
+        const WINDOWS: desktop_mcp_core::input::EditingKeys = desktop_mcp_core::input::EditingKeys { select_all: &["ctrl", "a"], line_start: &["ctrl", "home"], line_end: &["ctrl", "end"], text_start: &["ctrl", "home"], text_end: &["ctrl", "end"] };
         if self.windows_keys { &WINDOWS } else { &desktop_mcp_core::input::MAC_EDITING }
     }
     fn take_input_failure(&self) -> Option<String> {

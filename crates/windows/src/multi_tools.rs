@@ -1,6 +1,6 @@
 //! `MultiSelect` and `MultiEdit` (Windows only): several clicks, ctrl held to select, and several fields typed in,
 //! on the core's input sequences. Every location is checked before any input is sent.
-use desktop_mcp_core::input::{click, received_by, type_at, Button, Caret, Event};
+use desktop_mcp_core::input::{click, received_by, type_at, Button, Event};
 use desktop_mcp_core::mcp::Desktop;
 use desktop_mcp_core::platform::PlatformTool;
 use rmcp::model::{CallToolResult, ContentBlock, Tool, ToolAnnotations};
@@ -83,7 +83,7 @@ async fn edit(desktop: Rc<dyn Desktop>, arguments: Map<String, Value>) -> CallTo
     }
     let mut lines = Vec::new();
     for (x, y, text) in &fields {
-        let secure = type_at(desktop.as_ref(), *x, *y, text, Caret::Idle, true, false).await;
+        let secure = type_at(desktop.as_ref(), *x, *y, text, None, true, false).await;
         let window = received_by(desktop.as_ref(), Some((*x, *y)));
         lines.push(if secure { format!("Typed {} characters into a secure field at ({x},{y}){window}.", text.chars().count()) } else { format!("Typed {text} at ({x},{y}){window}.") });
     }

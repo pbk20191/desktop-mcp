@@ -10,7 +10,7 @@ pub const EXTRA_KEYS: &[&str] = &[
 ];
 
 /// Windows's editing chords: ctrl+a, and ctrl+home / ctrl+end for the start and end of the field.
-pub const EDITING: EditingKeys = EditingKeys { select_all: &["ctrl", "a"], line_start: &["ctrl", "home"], line_end: &["ctrl", "end"] };
+pub const EDITING: EditingKeys = EditingKeys { select_all: &["ctrl", "a"], line_start: &["ctrl", "home"], line_end: &["ctrl", "end"], text_start: &["ctrl", "home"], text_end: &["ctrl", "end"] };
 
 const WHEEL_NOTCH: i32 = 120;
 

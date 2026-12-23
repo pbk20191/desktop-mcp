@@ -164,3 +164,14 @@ fn an_element_is_acted_on_by_name_and_clicked_where_it_takes_no_such_act() {
     assert_eq!(call(&pointed, "Scroll", json!({"title": "Save"})), ["In view: Button \"Save\" at [4,5]."]);
     assert_eq!(call(&pointed, "Click", json!({"title": "Save", "loc": [1, 2]})), ["Error executing tool Click: Pass loc or title, not both."]);
 }
+
+#[test]
+fn text_typed_into_a_named_field_goes_around_all_it_holds() {
+    use desktop_mcp_core::element::{Acted, FoundElement};
+    let at = Acted::At(FoundElement { role: "TextArea".into(), title: "Notes".into(), center: (4.0, 5.0) });
+    for (caret, arrow) in [("idle", "down"), ("end", "down"), ("start", "up")] {
+        let desktop = Rc::new(FakeDesktop { acted: Some(Ok(at.clone())), ..FakeDesktop::default() });
+        call(&desktop, "Type", json!({"title": "Notes", "text": "a\nb", "caret_position": caret}));
+        assert!(desktop.posted.borrow().windows(2).any(|pair| pair == key(arrow, &[Modifier::Command])), "{caret}: {:?}", desktop.posted.borrow());
+    }
+}

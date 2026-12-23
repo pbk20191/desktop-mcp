@@ -58,10 +58,7 @@ impl Platform for WindowsPlatform {
             }),
             "Click" => Some(ToolText {
                 description: Some(CLICK),
-                schema_patches: vec![
-                    ("/properties", element_or(serde_json::json!({"button": {"$ref": "#/$defs/Button", "default": "left"}, "clicks": {"type": "integer", "default": 1}}))),
-                    ("/required", serde_json::json!([])),
-                ],
+                schema_patches: vec![("/properties", element_or(serde_json::json!({"button": {"$ref": "#/$defs/Button", "default": "left"}, "clicks": {"type": "integer", "default": 1}})))],
             }),
             "Type" => Some(ToolText {
                 description: Some(TYPE),

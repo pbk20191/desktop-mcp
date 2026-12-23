@@ -73,6 +73,16 @@ impl Value {
     }
 }
 
+/// What became of an action.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Performed {
+    Done,
+    /// No answer within the messaging timeout; the action was delivered.
+    NotAnswering,
+    Unsupported,
+    Failed,
+}
+
 /// What reading a value gave: a value, nothing, or "the app did not answer".
 enum Read {
     Value(Value),
@@ -265,6 +275,23 @@ impl Element {
         self.set(name, value)
     }
 
+    pub fn set_text(&self, name: &str, value: &str) -> bool {
+        self.set(name, &CFString::from_str(value))
+    }
+
+    pub fn set_number(&self, name: &str, value: f64) -> bool {
+        self.set(name, &CFNumber::new_f64(value))
+    }
+
+    pub fn set_range(&self, name: &str, location: i64, length: i64) -> bool {
+        range(location, length).is_some_and(|range| self.set(name, &range))
+    }
+
+    pub fn set_elements(&self, name: &str, elements: &[Element]) -> bool {
+        let elements: Vec<&AXUIElement> = elements.iter().map(|element| &*element.0).collect();
+        self.set(name, CFArray::from_objects(&elements).as_opaque())
+    }
+
     pub fn set_position(&self, x: f64, y: f64) -> bool {
         let mut point = CGPoint { x, y };
         let Some(value) = (unsafe { AXValue::new(AXValueType::CGPoint, NonNull::from(&mut point).cast()) }) else { return false };
@@ -281,6 +308,27 @@ impl Element {
     pub fn perform_answering(&self, action: &str) -> bool {
         let error = unsafe { self.0.perform_action(&CFString::from_str(action)) };
         error == AXError::Success || error == AXError::CannotComplete
+    }
+
+    pub fn perform_once(&self, action: &str) -> Performed {
+        match unsafe { self.0.perform_action(&CFString::from_str(action)) } {
+            AXError::Success => Performed::Done,
+            AXError::CannotComplete => Performed::NotAnswering,
+            AXError::ActionUnsupported | AXError::NotImplemented | AXError::InvalidUIElement => Performed::Unsupported,
+            _ => Performed::Failed,
+        }
+    }
+
+    pub fn action_names(&self) -> Vec<String> {
+        let mut names: *const CFArray = std::ptr::null();
+        if unsafe { self.0.copy_action_names(NonNull::from(&mut names)) } != AXError::Success || names.is_null() {
+            return vec![];
+        }
+        let names = unsafe { CFRetained::from_raw(NonNull::new_unchecked(names.cast_mut())) };
+        match convert(&names) {
+            Read::Value(Value::Array(values)) => values.iter().map(|v| v.text().to_string()).collect(),
+            _ => vec![],
+        }
     }
 
     pub fn perform(&self, action: &str) -> bool {

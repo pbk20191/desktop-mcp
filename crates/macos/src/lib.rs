@@ -15,6 +15,7 @@ pub mod permissions;
 pub mod ax;
 pub mod input;
 pub mod secure_field;
+pub mod acting;
 pub mod apps;
 pub mod displays;
 pub mod windows;
