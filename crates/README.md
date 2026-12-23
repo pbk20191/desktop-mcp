@@ -177,7 +177,8 @@ Working (`docs/superpowers/specs/2026-11-16-rust-port-windows-design.md`). Windo
   characters; a password's is `(hidden)`), `checked` (true, false or "mixed") and `selected` (only when it is).
 - Of a long list only the rows in view are read, found by what the screen shows inside it. A window whose tree is slow
   to read in one call (a Win32 list of over 200 rows, or one that timed out in the last 5 minutes) is read element by
-  element. Windows Forms tree views give their nodes no name, so these are not listed.
+  element. So is a WPF window the first time, and after that while it holds a long list. A Windows Forms tree view
+  without visual styles gives its nodes no name, so they are not listed.
 - Windows-only tools: `Screenshot` (Windows.Graphics.Capture, no UI tree), `MultiSelect`, `MultiEdit`.
 - Not ported: desktop control (the user's input is never blocked; stop the agent from the client), `FileSystem`,
   `Registry` and `Process` (`Shell` does them in one PowerShell line).

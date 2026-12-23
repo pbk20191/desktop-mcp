@@ -2,13 +2,15 @@
 //! the same round trip (a cache request). Runs on pool threads in the multithreaded apartment.
 use crate::tree::{ElementProps, TreeSource, VALUED_TYPES};
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 use windows::core::{Interface, BSTR};
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Controls::{LVM_GETITEMCOUNT, TVM_GETCOUNT};
 use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetClassNameW, SendMessageTimeoutW, LB_GETCOUNT, SMTO_ABORTIFHUNG};
 use windows::Win32::System::Com::{CoCreateInstance, CoIncrementMTAUsage, CLSCTX_INPROC_SERVER};
@@ -74,6 +76,9 @@ pub struct WindowTree {
     hwnd: isize,
     /// The app took so long over some children that they may be missing.
     failed: Cell<bool>,
+    scaled: bool,
+    /// A list with rows out of view was met.
+    long: Cell<bool>,
 }
 
 /// A window whose whole tree takes longer than this and still does not come in one call is read element by element,
@@ -85,6 +90,17 @@ static SLOW: Mutex<Option<HashMap<isize, Instant>>> = Mutex::new(None);
 /// Whether the window's tree was too slow to read in one call a moment ago, so the window may still be busy with it.
 pub fn is_slow(hwnd: isize) -> bool {
     SLOW.lock().unwrap().get_or_insert_default().get(&hwnd).is_some_and(|since| since.elapsed() < SLOW_FOR)
+}
+
+/// The WPF windows read whole without meeting a long list. One not known is read element by element first: a WPF list
+/// that does not virtualize makes a call for the whole tree time out, and the app is busy for 5 s in all (2,000 rows,
+/// 2026-12-23).
+static SHORT_WPF: Mutex<BTreeSet<isize>> = Mutex::new(BTreeSet::new());
+
+fn is_wpf(hwnd: isize) -> bool {
+    let mut class = [0u16; 128];
+    let length = unsafe { GetClassNameW(HWND(hwnd as *mut _), &mut class) }.max(0) as usize;
+    String::from_utf16_lossy(&class[..length]).starts_with("HwndWrapper[")
 }
 
 /// Waits until the window answers UI Automation quickly again. An app goes on with a call that timed out (WPF for 3 s
@@ -145,12 +161,14 @@ fn overlap(a: RECT, b: RECT) -> Option<RECT> {
     (both.right > both.left && both.bottom > both.top).then_some(both)
 }
 
-/// The element's place. An element without an id is asked for it: a Windows Forms list box's row found by point comes
-/// with a wrong one when its app is not DPI aware (off by the display's scale), and answers with the right one.
-fn place(element: &IUIAutomationElement) -> RECT {
-    let asked = if cached_runtime_id(element).is_none() { unsafe { element.CurrentBoundingRectangle() }.ok() } else { None };
-    asked.unwrap_or_else(|| unsafe { element.CachedBoundingRectangle() }.unwrap_or_default())
+/// Whether the system scales the window, its app not being aware of the display's DPI.
+fn is_scaled(hwnd: isize) -> bool {
+    let hwnd = HWND(hwnd as *mut _);
+    let (mut x, mut y) = (0, 0);
+    let known = unsafe { GetDpiForMonitor(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut x, &mut y) };
+    known.is_ok() && unsafe { GetDpiForWindow(hwnd) } != x
 }
+
 
 /// How long one UI Automation call may wait for a provider: an app that hangs mid-walk costs at most this.
 const CONNECTION_TIMEOUT_MS: u32 = 1000;
@@ -180,7 +198,7 @@ impl WindowTree {
         }
         let walker = unsafe { automation.ControlViewWalker() }.ok()?;
         let root = unsafe { automation.ElementFromHandleBuildCache(HWND(hwnd as *mut _), &cache) }.ok()?;
-        Some(WindowTree { cache, walker, root, prefetched: false, automation, hwnd, failed: Cell::new(false) })
+        Some(WindowTree { cache, walker, root, prefetched: false, automation, hwnd, failed: Cell::new(false), long: Cell::new(false), scaled: is_scaled(hwnd) })
     }
 
     /// The window's whole control view, fetched in one cross-process call (several times faster than asking for
@@ -188,7 +206,7 @@ impl WindowTree {
     /// tree too big for one transaction), and without trying when it is known to be slow, for the caller to walk it
     /// element by element.
     pub fn prefetched(hwnd: isize) -> Option<WindowTree> {
-        if is_slow(hwnd) || has_long_list(hwnd) {
+        if is_slow(hwnd) || has_long_list(hwnd) || is_wpf(hwnd) && !SHORT_WPF.lock().unwrap().contains(&hwnd) {
             return None;
         }
         let started = Instant::now();
@@ -204,6 +222,13 @@ impl WindowTree {
         tree
     }
 
+    /// The whole tree was read element by element: whether it can come in one call next time.
+    pub fn read_whole(&self) {
+        if !self.prefetched && !self.long.get() && !self.failed.get() && is_wpf(self.hwnd) {
+            SHORT_WPF.lock().unwrap().insert(self.hwnd);
+        }
+    }
+
     fn prefetch(hwnd: isize) -> Option<WindowTree> {
         let automation = automation()?;
         let cache = unsafe { automation.CreateCacheRequest() }.ok()?;
@@ -216,36 +241,48 @@ impl WindowTree {
         }
         let walker = unsafe { automation.ControlViewWalker() }.ok()?;
         let root = unsafe { automation.ElementFromHandleBuildCache(HWND(hwnd as *mut _), &cache) }.ok()?;
-        Some(WindowTree { cache, walker, root, prefetched: true, automation, hwnd, failed: Cell::new(false) })
+        Some(WindowTree { cache, walker, root, prefetched: true, automation, hwnd, failed: Cell::new(false), long: Cell::new(false), scaled: is_scaled(hwnd) })
+    }
+
+    /// The element's place. In a window the system scales, a row found by point comes with a place that is not scaled,
+    /// and so do its siblings; asked again, it answers with the right one (2026-12-23).
+    fn place(&self, element: &IUIAutomationElement) -> RECT {
+        let asked = if self.scaled && !self.prefetched { unsafe { element.CurrentBoundingRectangle() }.ok() } else { None };
+        asked.unwrap_or_else(|| unsafe { element.CachedBoundingRectangle() }.unwrap_or_default())
     }
 
     /// The children of a long list that are in view, found from what the screen shows inside it, so a list of
     /// thousands costs no more than what is seen of it; `None` when no point of it shows one.
     /// `known` are children read already, whose places say where the others may be.
     fn in_view(&self, list: &IUIAutomationElement, known: &[IUIAutomationElement], limit: usize) -> Option<Vec<IUIAutomationElement>> {
-        let view = overlap(place(list), place(&self.root))?;
+        let view = overlap(self.place(list), self.place(&self.root))?;
         let at = |start: i32, end: i32, eighths: i32| start + (end - start) * eighths / 8;
-        let column = known.iter().rev().map(place).find(|rect| rect.right > rect.left && rect.left < view.right && rect.right > view.left).map(|rect| (rect.left + rect.right) / 2);
+        let column = known.iter().rev().map(|row| self.place(row)).find(|rect| rect.right > rect.left && rect.left < view.right && rect.right > view.left).map(|rect| (rect.left + rect.right) / 2);
         let across: Vec<i32> = column.into_iter().chain([4, 1, 7].map(|eighths| at(view.left, view.right, eighths))).collect();
         // A list may stand in several columns or parts: each point that shows a row not found yet starts one.
         let mut parts: Vec<Vec<IUIAutomationElement>> = Vec::new();
+        let mut places: Vec<RECT> = Vec::new();
         for point in [4, 2, 6, 1, 7].into_iter().flat_map(|down| across.iter().map(move |&x| POINT { x, y: at(view.top, view.bottom, down) })) {
-            let holds = |row: &IUIAutomationElement| {
-                let rect = place(row);
+            let holds = |rect: &RECT| {
                 (rect.left..rect.right).contains(&point.x) && (rect.top..rect.bottom).contains(&point.y)
             };
-            if parts.iter().flatten().any(holds) || parts.iter().map(Vec::len).sum::<usize>() >= limit {
+            if places.iter().any(holds) || parts.iter().map(Vec::len).sum::<usize>() >= limit {
                 continue;
             }
             let Some(row) = self.child_at(list, point) else { continue };
+            // A tree's row is found beside its text too, outside its place.
+            if places.contains(&self.place(&row)) {
+                continue;
+            }
             let mut rows = self.rows_from(list, &row, view, point.x, limit, false);
             rows.reverse();
             rows.push(row.clone());
             rows.extend(self.rows_from(list, &row, view, point.x, limit, true));
+            places.extend(rows.iter().map(|row| self.place(row)));
             parts.push(rows);
         }
         parts.sort_by_key(|rows| {
-            let first = place(&rows[0]);
+            let first = self.place(&rows[0]);
             (first.left, first.top)
         });
         let rows: Vec<_> = parts.into_iter().flatten().take(limit).collect();
@@ -255,8 +292,8 @@ impl WindowTree {
     /// The siblings in `view` after `row` (or before it), nearest first; `row` is at `x`.
     fn rows_from(&self, list: &IUIAutomationElement, row: &IUIAutomationElement, view: RECT, x: i32, limit: usize, after: bool) -> Vec<IUIAutomationElement> {
         // A Windows Forms list box gives its rows no id, and takes 70-85 ms to step to the next at row 1,500 (2026-12-23):
-        // its rows are found by point alone.
-        if cached_runtime_id(row).is_none() {
+        // its rows are found by point alone. So are those of a window the system scales, for their places.
+        if self.scaled || cached_runtime_id(row).is_none() {
             return self.rows_by_point(list, row, view, x, limit, after);
         }
         let (mut found, mut current, mut missed) = (Vec::new(), row.clone(), 0);
@@ -265,7 +302,7 @@ impl WindowTree {
                 if after { self.walker.GetNextSiblingElementBuildCache(&current, &self.cache) } else { self.walker.GetPreviousSiblingElementBuildCache(&current, &self.cache) }
             };
             let Ok(next) = next else { break };
-            if overlap(place(&next), view).is_some() {
+            if overlap(self.place(&next), view).is_some() {
                 missed = 0;
                 found.push(next.clone());
             } else {
@@ -273,20 +310,21 @@ impl WindowTree {
             }
             current = next;
         }
+        self.long.set(self.long.get() || missed == OUT_OF_VIEW);
         found
     }
 
     /// The rows below `row` (or above it) down the column `x`, as far as the screen shows them.
     fn rows_by_point(&self, list: &IUIAutomationElement, row: &IUIAutomationElement, view: RECT, x: i32, limit: usize, below: bool) -> Vec<IUIAutomationElement> {
         let mut found = Vec::new();
-        let mut last = place(row);
+        let mut last = self.place(row);
         while found.len() < limit {
             let y = if below { last.bottom + 1 } else { last.top - 2 };
             if !(view.top..view.bottom).contains(&y) {
                 break;
             }
             let Some(next) = self.child_at(list, POINT { x, y }) else { break };
-            let rect = place(&next);
+            let rect = self.place(&next);
             if if below { rect.bottom <= last.bottom } else { rect.top >= last.top } {
                 break;
             }
@@ -399,8 +437,8 @@ impl TreeSource for WindowTree {
             let length = unsafe { array.Length() }.unwrap_or(0).max(0) as usize;
             let all = || (0..length).filter_map(|i| unsafe { array.GetElement(i as i32) }.ok());
             if length > limit {
-                let window = place(&self.root);
-                children = all().filter(|child| overlap(place(child), window).is_some()).take(limit).collect();
+                let window = self.place(&self.root);
+                children = all().filter(|child| overlap(self.place(child), window).is_some()).take(limit).collect();
             }
             return if children.is_empty() { all().take(limit).collect() } else { children };
         }
@@ -414,17 +452,18 @@ impl TreeSource for WindowTree {
                 break;
             }
             if children.len() == LONG {
-                let window = place(&self.root);
-                let shown = |child: &IUIAutomationElement| overlap(place(child), window).is_some();
+                let window = self.place(&self.root);
+                let shown = |child: &IUIAutomationElement| overlap(self.place(child), window).is_some();
                 // At its top, the list is seen already, and what follows is below.
                 if children.iter().filter(|child| shown(child)).count() >= PASSED && !children[LONG - PASSED..].iter().any(shown) {
+                    self.long.set(true);
                     children.retain(shown);
                     return children;
                 }
                 if let Some(rows) = self.in_view(node, &children, limit) {
                     // What is read already may show too (a header, the first rows).
-                    let places: Vec<RECT> = rows.iter().map(place).collect();
-                    children.retain(|child| shown(child) && !places.contains(&place(child)));
+                    let places: Vec<RECT> = rows.iter().map(|row| self.place(row)).collect();
+                    children.retain(|child| shown(child) && !places.contains(&self.place(child)));
                     children.extend(rows);
                     children.truncate(limit);
                     return children;
@@ -441,7 +480,7 @@ impl TreeSource for WindowTree {
     }
 
     fn props(&self, node: &IUIAutomationElement) -> ElementProps {
-        let rect = place(node);
+        let rect = self.place(node);
         let control_type = control_type_name(cached_i32(node, UIA_ControlTypePropertyId).unwrap_or(0));
         let password = cached_bool(node, UIA_IsPasswordPropertyId);
         ElementProps {

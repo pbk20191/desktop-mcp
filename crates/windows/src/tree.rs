@@ -358,7 +358,11 @@ fn read_window(window: &TopWindow, limits: &Limits) -> Option<WindowWalk> {
         None => (crate::uia::WindowTree::new(window.hwnd)?, Order::BreadthFirst),
     };
     let f = window.frame;
-    Some(walk_window(&source, &window.title, is_browser(&window.exe), (f.x, f.y, f.x + f.width, f.y + f.height), limits, order))
+    let walked = walk_window(&source, &window.title, is_browser(&window.exe), (f.x, f.y, f.x + f.width, f.y + f.height), limits, order);
+    if !walked.stopped_early {
+        source.read_whole();
+    }
+    Some(walked)
 }
 
 /// [`read_window`], waiting for the page of an Electron app's window, which is the app's whole interface. Not for a
