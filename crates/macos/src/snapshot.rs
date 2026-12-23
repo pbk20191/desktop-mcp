@@ -40,6 +40,7 @@ const PRUNABLE_ROLES: &[&str] = &[
 /// How much of a text is listed. A document's or a terminal's text area holds its whole text, which would be in the
 /// answer up to four times: as its name, value and selection and as its scroll area's name.
 const TEXT_CHARS: usize = 200;
+const LOCKED_NOTE: &str = "The screen is locked: apps show few or none of their windows and elements until it is unlocked.";
 const CUT_NOTE: &str = "The element list was cut short: an app took too long to read, so some of its elements are missing.";
 /// Tables with fewer rows are read whole.
 const MANY_ROWS: usize = 50;
@@ -785,6 +786,12 @@ fn traverse(root: &Element, window_name: &str, found: &mut Found, clip: Option<B
     }
 }
 
+/// Whether the login session says that the screen is locked. The key is not documented; without it nothing is said.
+fn screen_locked() -> bool {
+    let session = objc2_core_graphics::CGSessionCopyCurrentDictionary().and_then(|session| crate::plist::to_json(&session));
+    session.is_some_and(|session| session["CGSSessionScreenIsLocked"].as_bool() == Some(true))
+}
+
 /// Whether nothing under an element of this role is listed. While the screen is locked an app gives itself as its
 /// window, and a walk would never end.
 fn skipped(role: &str) -> bool {
@@ -1296,7 +1303,7 @@ pub fn state(owner: Option<i32>, pids: Option<&[i32]>) -> (State, Option<Display
     let active = foreground(owner, &running, &screen);
     let dialogs = all_dialogs(&screen);
     let windows = list(&running, &dialogs);
-    let (tree, window, notes) = match pids {
+    let (tree, window, mut notes) = match pids {
         Some(pids) => app_tree(pids, owner, &running, &screen),
         None => {
             let (tree, notes) = tree(active.as_ref(), &running, &screen, &dialogs);
@@ -1304,5 +1311,9 @@ pub fn state(owner: Option<i32>, pids: Option<&[i32]>) -> (State, Option<Display
         }
     };
     let display = window.and_then(display_of).or_else(|| active.as_ref().and_then(|a| display_of(a.bounding_box)));
+    // In place of the others: no App switch helps then.
+    if screen_locked() {
+        notes = vec![LOCKED_NOTE.to_string()];
+    }
     (State { coordinate_space: coordinate_space(display.as_ref()), active, windows, tree, trusted, screenshot: None, notes, screenshot_hint: None }, display)
 }
