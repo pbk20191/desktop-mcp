@@ -215,7 +215,7 @@ fn state(element: &ElementProps) -> Vec<(String, Meta)> {
 
 /// The element's name; an unnamed one is named by its automation id, else its control type (the C# port's fallback
 /// for scrollables). An automation id of digits only is a window handle (WinForms, Win32 dialogs) and names nothing.
-fn fallback_name(element: &ElementProps) -> String {
+pub fn fallback_name(element: &ElementProps) -> String {
     let id = Some(element.automation_id.as_str()).filter(|id| !id.bytes().all(|byte| byte.is_ascii_digit())).unwrap_or_default();
     [element.name.trim(), id, element.control_type.as_str()].into_iter().find(|name| !name.is_empty()).unwrap_or_default().to_string()
 }
@@ -433,6 +433,43 @@ pub fn walk(windows: &[TopWindow], limits: &Limits, only: Option<&[u32]>) -> Wal
         result.stopped_early |= walked.stopped_early;
     }
     result
+}
+
+/// An element [`find_all`] found.
+pub struct Found<N> {
+    pub node: N,
+    pub props: ElementProps,
+    /// Its name is the title, not just one that contains it.
+    pub exact: bool,
+}
+
+/// Types whose children may be more than are read.
+const LIST_TYPES: [&str; 4] = ["List", "Tree", "DataGrid", "Table"];
+
+/// Every element of `source` in view whose control type is `role` and whose name, as Snapshot lists it, contains
+/// `title` (ignoring case), and the lists met on the way.
+pub fn find_all<S: TreeSource>(source: &S, title: &str, role: Option<&str>, deadline: Instant) -> (Vec<Found<S::Node>>, Vec<S::Node>) {
+    let title = title.trim().to_lowercase();
+    let (mut found, mut lists) = (Vec::new(), Vec::new());
+    let mut frontier = Frontier::new(Order::BreadthFirst, source.root());
+    let mut seen = HashSet::new();
+    while let Some((current, path)) = frontier.next() {
+        if Instant::now() > deadline {
+            break;
+        }
+        if source.identity(&current).is_some_and(|identity| !seen.insert(identity)) {
+            continue;
+        }
+        let props = source.props(&current);
+        frontier.add_children(&path, source.children(&current, Limits::default().children_per_parent));
+        let name = fallback_name(&props).to_lowercase();
+        if role.is_none_or(|role| props.control_type.eq_ignore_ascii_case(role)) && area(props.rect) > 0.0 && !props.offscreen && name.contains(&title) {
+            found.push(Found { exact: name == title, node: current, props });
+        } else if LIST_TYPES.contains(&props.control_type.as_str()) {
+            lists.push(current);
+        }
+    }
+    (found, lists)
 }
 
 /// The shallowest element of `source` whose control type is `role` and whose name contains `title` (ignoring case),

@@ -1,5 +1,6 @@
 //! desktop-mcp on Windows: the main loop, the thread pool, the transports and the tools' Windows side.
 #![cfg(windows)]
+pub mod acting;
 pub mod clipboard;
 pub mod desktop;
 pub mod displays;

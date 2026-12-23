@@ -12,6 +12,7 @@ use crate::spotlight::{Found, Kind as SearchKind, Search};
 use crate::permissions::{Permission, PermissionState};
 use crate::wait::RunningApp;
 use crate::input::{Button, Caret, Event as InputEvent};
+use crate::element::{Act, Acted, Target};
 use crate::app::{FrameChange, Mode as AppMode};
 use std::path::Path;
 use crate::shell::{self, Run, ShellMode};
@@ -101,6 +102,15 @@ pub trait Desktop: 'static {
     /// What to tell the model when no element was found in `app` in time, if the platform knows a likely reason.
     fn element_hint(&self, _app: Option<&str>) -> Pin<Box<dyn Future<Output = Option<String>>>> {
         Box::pin(async { None })
+    }
+    /// Finds the element `target` names, in view or not, and does `act` to it. Fails when there is none, or more than
+    /// one.
+    fn act_on(&self, _target: Target, _act: Act) -> Pin<Box<dyn Future<Output = Result<Acted, String>>>> {
+        Box::pin(async { Err("An element cannot be named here; pass loc [x, y].".to_string()) })
+    }
+    /// How many characters may be typed as one event.
+    fn text_burst(&self) -> usize {
+        1
     }
     /// Why input posted since the last call did not arrive (the system dropped it: a secure screen, an elevated
     /// window that took the foreground), once; `None` when it all arrived or the platform cannot tell (macOS).
@@ -379,9 +389,39 @@ fn one() -> i64 {
     1
 }
 
+const NO_TARGET: &str = "Pass loc [x, y], or on Windows the element's title.";
+
+/// Where a tool acts: at a point, or on the element named.
+enum Place {
+    Point(i64, i64),
+    Element(Target),
+}
+
+fn place(loc: Option<&[i64]>, title: Option<String>, role: Option<String>, app: Option<String>) -> Result<Place, ToolError> {
+    match (loc, title.filter(|title| !title.trim().is_empty())) {
+        (Some(_), Some(_)) => Err(ToolError("Pass loc or title, not both.".to_string())),
+        (Some(loc), None) => point(loc, LOCATION).map(|(x, y)| Place::Point(x, y)),
+        (None, Some(title)) => Ok(Place::Element(Target { title: title.trim().to_string(), role, app })),
+        (None, None) => Err(ToolError(NO_TARGET.to_string())),
+    }
+}
+
+/// Whole pixels, as the tools take and tell them.
+fn center(element: &crate::element::FoundElement) -> (i64, i64) {
+    (element.center.0.round() as i64, element.center.1.round() as i64)
+}
+
+// `title`, `role` and `app` name an element instead of `loc`: listed by the platforms that offer it.
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 struct ClickArgs {
-    loc: Vec<i64>,
+    #[schemars(with = "Vec<i64>")]
+    loc: Option<Vec<i64>>,
+    #[schemars(skip)]
+    title: Option<String>,
+    #[schemars(skip)]
+    role: Option<String>,
+    #[schemars(skip)]
+    app: Option<String>,
     #[serde(default)]
     button: Button,
     #[serde(default = "one")]
@@ -390,7 +430,14 @@ struct ClickArgs {
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 struct TypeArgs {
-    loc: Vec<i64>,
+    #[schemars(with = "Vec<i64>")]
+    loc: Option<Vec<i64>>,
+    #[schemars(skip)]
+    title: Option<String>,
+    #[schemars(skip)]
+    role: Option<String>,
+    #[schemars(skip)]
+    app: Option<String>,
     text: String,
     #[serde(default)]
     clear: bool,
@@ -421,6 +468,12 @@ enum ScrollDirection {
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 struct ScrollArgs {
     loc: Option<Vec<i64>>,
+    #[schemars(skip)]
+    title: Option<String>,
+    #[schemars(skip)]
+    role: Option<String>,
+    #[schemars(skip)]
+    app: Option<String>,
     #[serde(default, rename = "type")]
     kind: ScrollType,
     #[serde(default)]
@@ -498,6 +551,7 @@ struct SnapshotArgs {
     #[serde(default)]
     use_vision: bool,
     app: Option<String>,
+    since: Option<String>,
 }
 
 fn yes() -> bool {
@@ -579,11 +633,11 @@ impl Server {
 
     #[tool(
         name = "Snapshot",
-        description = "Captures complete desktop state including: focused window, open applications, interactive elements (buttons, text fields, links, menus with coordinates), and scrollable areas. Set use_vision=True to include screenshot with numbered annotations on interactive elements. 'app' (name as shown or in English, or bundle id) lists only that app's elements, a much shorter answer: use it once you know which app you are working in. Call this first to understand the current desktop state before taking actions.",
+        description = "Captures complete desktop state including: focused window, open applications, interactive elements (buttons, text fields, links, menus with coordinates), and scrollable areas. Set use_vision=True to include screenshot with numbered annotations on interactive elements. 'app' (name as shown or in English, or bundle id) lists only that app's elements, a much shorter answer: use it once you know which app you are working in. 'since' (the id an earlier Snapshot of yours starts with) lists only what changed after it. Call this first to understand the current desktop state before taking actions.",
         annotations(title = "Snapshot", read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false)
     )]
     async fn snapshot(&self, Parameters(args): Parameters<SnapshotArgs>, cancellation: CancellationToken) -> CallToolResult {
-        run_tool("Snapshot", cancellation, async move { crate::snapshot::run(self.desktop.as_ref(), args.use_vision, args.app).await.map_err(ToolError) }).await
+        run_tool("Snapshot", cancellation, async move { crate::snapshot::run(self.desktop.as_ref(), args.use_vision, args.app, args.since).await.map_err(ToolError) }).await
     }
 
     #[tool(
@@ -643,8 +697,18 @@ impl Server {
     async fn click(&self, Parameters(args): Parameters<ClickArgs>, cancellation: CancellationToken) -> CallToolResult {
         let desktop = self.desktop.as_ref();
         run_tool("Click", cancellation, async move {
-            let (x, y) = point(&args.loc, LOCATION)?;
+            let place = place(args.loc.as_deref(), args.title, args.role, args.app)?;
             crate::input::require_accessibility(desktop).map_err(ToolError)?;
+            let (x, y) = match place {
+                Place::Point(x, y) => (x, y),
+                Place::Element(target) => {
+                    let act = if args.button == Button::Left && args.clicks == 1 { Act::Press } else { Act::Point };
+                    match desktop.act_on(target, act).await.map_err(ToolError)? {
+                        Acted::Done(done) => return Ok(format!("{done}.")),
+                        Acted::At(element) => center(&element),
+                    }
+                }
+            };
             refuse(desktop, Some((x, y)))?;
             if args.clicks == 0 {
                 crate::input::move_to(desktop, x, y);
@@ -671,8 +735,20 @@ impl Server {
     async fn type_text(&self, Parameters(args): Parameters<TypeArgs>, cancellation: CancellationToken) -> CallToolResult {
         let desktop = self.desktop.as_ref();
         run_tool("Type", cancellation, async move {
-            let (x, y) = point(&args.loc, LOCATION)?;
+            let place = place(args.loc.as_deref(), args.title, args.role, args.app)?;
             crate::input::require_accessibility(desktop).map_err(ToolError)?;
+            let (x, y) = match place {
+                Place::Point(x, y) => (x, y),
+                Place::Element(target) => {
+                    // Enter, tabs and line breaks are keys, which go to the focused field only.
+                    let keys = args.press_enter || args.text.contains(['\r', '\n', '\t']);
+                    let act = if keys { Act::Point } else { Act::SetText { text: args.text.clone(), clear: args.clear, at_start: args.caret_position == Caret::Start } };
+                    match desktop.act_on(target, act).await.map_err(ToolError)? {
+                        Acted::Done(done) => return Ok(format!("{done}.")),
+                        Acted::At(element) => center(&element),
+                    }
+                }
+            };
             refuse(desktop, Some((x, y)))?;
             // Checked after the click and before typing: the text of a password field never comes back.
             let secure = crate::input::type_at(desktop, x, y, &args.text, args.caret_position, args.clear, args.press_enter).await;
@@ -694,6 +770,17 @@ impl Server {
     async fn scroll(&self, Parameters(args): Parameters<ScrollArgs>, cancellation: CancellationToken) -> CallToolResult {
         let desktop = self.desktop.as_ref();
         run_tool("Scroll", cancellation, async move {
+            if args.title.is_some() {
+                let Place::Element(target) = place(args.loc.as_deref(), args.title, args.role, args.app)? else { return Err(ToolError(NO_TARGET.to_string())) };
+                crate::input::require_accessibility(desktop).map_err(ToolError)?;
+                return match desktop.act_on(target, Act::Reveal).await.map_err(ToolError)? {
+                    Acted::Done(done) => Ok(format!("{done}.")),
+                    Acted::At(element) => {
+                        let (x, y) = center(&element);
+                        Ok(format!("In view: {} \"{}\" at [{x},{y}].", element.role, element.title))
+                    }
+                };
+            }
             let at = args.loc.as_deref().map(|loc| point(loc, LOCATION)).transpose()?;
             crate::input::require_accessibility(desktop).map_err(ToolError)?;
             // Without a location the wheel goes to the window under the pointer, not the focused one.

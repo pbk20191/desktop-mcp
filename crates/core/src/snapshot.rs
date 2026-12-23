@@ -72,9 +72,14 @@ impl TreeNode {
     /// `id|control_type|name|(x,y)`, then `|{metadata}` when there is any. The window is the `## ` line above. A `|`
     /// in the name is written `\|` and a line break as a space, so a row splits into its columns unambiguously.
     fn row(&self, index: usize) -> String {
+        format!("{index}|{}", self.columns())
+    }
+
+    /// The row after its id.
+    pub(crate) fn columns(&self) -> String {
         let (x, y) = self.bounding_box.center();
         let name = self.name.replace('|', r"\|").replace(['\r', '\n'], " ");
-        let row = format!("{index}|{}|{name}|({x},{y})", self.control_type);
+        let row = format!("{}|{name}|({x},{y})", self.control_type);
         if self.metadata.is_empty() { row } else { format!("{row}|{}", metadata_text(&self.metadata)) }
     }
 }
@@ -214,12 +219,55 @@ pub fn text(state: &State, use_vision: bool) -> String {
     text
 }
 
-/// The tool's answer: the text, then the screenshot when there is one. The text is formatted off the event loop.
-pub async fn run(desktop: &dyn Desktop, use_vision: bool, app: Option<String>) -> Result<Vec<rmcp::model::ContentBlock>, String> {
-    let state = desktop.snapshot(use_vision, app).await?;
+/// The snapshot's text after an earlier one, `since`: what stands in both is left out. `None` when that is no shorter.
+pub fn text_since(before: &State, now: &State, since: &str) -> Option<String> {
+    let changed = crate::changes::rows(before, now);
+    if changed.len() >= now.tree.interactive_text().len() + now.tree.scrollable_text().len() {
+        return None;
+    }
+    let mut text = format!("Focused Window:\n{}\n", now.active.as_ref().map(WindowView::description).unwrap_or_else(|| "No focused window.".to_string()));
+    for note in &now.notes {
+        text += &format!("{note}\n");
+    }
+    if before.coordinate_space != now.coordinate_space {
+        text += &format!("\nInput Coordinate Space:\n{}\n", now.coordinate_space);
+    }
+    let apps = |state: &State| state.windows.iter().map(WindowView::description).collect::<Vec<_>>().join("\n");
+    if apps(before) != apps(now) {
+        text += &format!("\nOpen Applications:\n{}\n", apps(now));
+    }
+    text += &if changed.is_empty() {
+        format!("\nThe elements are those of {since}, unchanged.\n")
+    } else {
+        format!("\nElements that are not as in {since}: + new, ~ moved or in another state (as it is now), - gone\n# control_type|name|coords|metadata\n{changed}\n")
+    };
+    Some(text)
+}
+
+/// The tool's answer: the snapshot's id, the text (after the snapshot `since`, what changed), then the screenshot when
+/// there is one. The text is formatted off the event loop.
+pub async fn run(desktop: &dyn Desktop, use_vision: bool, app: Option<String>, since: Option<String>) -> Result<Vec<rmcp::model::ContentBlock>, String> {
+    let since = since.map(|id| id.trim().to_string()).filter(|id| !id.is_empty());
+    let before = since.map(|id| {
+        // The picture's numbers are the ids of the whole list.
+        let before = if use_vision { Err("use_vision numbers the whole list".to_string()) } else { crate::changes::earlier(&id, &app) };
+        (id, before)
+    });
+    let mut state = desktop.snapshot(use_vision, app.clone()).await?;
+    let screenshot = state.screenshot.take();
+    let state = std::sync::Arc::new(state);
+    let id = crate::changes::keep(app, state.clone());
     let (text, image) = crate::mcp::off_loop(desktop, move || {
         use base64::Engine;
-        (text(&state, use_vision), state.screenshot.as_ref().map(|png| base64::engine::general_purpose::STANDARD.encode(png)))
+        let whole = || text(&state, use_vision && screenshot.is_none());
+        let text = match before {
+            None => format!("Snapshot {id}\n{}", whole()),
+            Some((since, before)) => match before.and_then(|before| text_since(&before, &state, &since).ok_or_else(|| "most of it changed".to_string())) {
+                Ok(changes) => format!("Snapshot {id}, after {since}\n{changes}"),
+                Err(reason) => format!("Snapshot {id}, whole ({reason})\n{}", whole()),
+            },
+        };
+        (text, screenshot.as_ref().map(|png| base64::engine::general_purpose::STANDARD.encode(png)))
     })
     .await;
     let mut content = vec![rmcp::model::ContentBlock::text(text)];

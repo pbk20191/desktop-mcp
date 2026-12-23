@@ -138,3 +138,29 @@ fn input_the_system_dropped_is_reported() {
         assert_eq!(call(&desktop, tool, arguments), [format!("Error executing tool {tool}: Input was not delivered.")]);
     }
 }
+
+#[test]
+fn a_platform_that_takes_bursts_gets_them_between_the_keys() {
+    let desktop = Rc::new(FakeDesktop { burst: Some(3), ..FakeDesktop::default() });
+    call(&desktop, "Type", json!({"loc": [1, 2], "text": "abcd\ne"}));
+    let typed: Vec<Event> = desktop.posted.borrow().iter().filter(|event| matches!(event, Event::Text(_) | Event::KeyDown { .. })).cloned().collect();
+    assert_eq!(typed, [Event::Text("abc".into()), Event::Text("d".into()), Event::KeyDown { key: "return".into(), modifiers: vec![] }, Event::Text("e".into())]);
+}
+
+#[test]
+fn an_element_is_acted_on_by_name_and_clicked_where_it_takes_no_such_act() {
+    use desktop_mcp_core::element::{Act, Acted, FoundElement, Target};
+    let direct = Rc::new(FakeDesktop { acted: Some(Ok(Acted::Done("Pressed Button \"Save\"".into()))), ..FakeDesktop::default() });
+    assert_eq!(call(&direct, "Click", json!({"title": " Save ", "app": "Notes"})), ["Pressed Button \"Save\"."]);
+    call(&direct, "Type", json!({"title": "Name", "text": "Kim", "clear": true}));
+    let target = |title: &str, app: Option<&str>| Target { title: title.into(), role: None, app: app.map(Into::into) };
+    assert_eq!(*direct.acts.borrow(), [(target("Save", Some("Notes")), Act::Press), (target("Name", None), Act::SetText { text: "Kim".into(), clear: true, at_start: false })]);
+    assert!(direct.posted.borrow().is_empty());
+
+    let at = Acted::At(FoundElement { role: "Button".into(), title: "Save".into(), center: (4.0, 5.0) });
+    let pointed = Rc::new(FakeDesktop { acted: Some(Ok(at)), ..FakeDesktop::default() });
+    assert_eq!(call(&pointed, "Click", json!({"title": "Save", "button": "right"})), ["Single right clicked at (4,5)."]);
+    assert_eq!(pointed.acts.borrow()[0].1, Act::Point);
+    assert_eq!(call(&pointed, "Scroll", json!({"title": "Save"})), ["In view: Button \"Save\" at [4,5]."]);
+    assert_eq!(call(&pointed, "Click", json!({"title": "Save", "loc": [1, 2]})), ["Error executing tool Click: Pass loc or title, not both."]);
+}

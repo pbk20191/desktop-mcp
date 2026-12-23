@@ -80,6 +80,9 @@ identifier `mc.spaces.add` (in WindowManager on macOS 27, the Dock before) and o
 it, so it works whatever the language and the keyboard shortcut; the Swift port matches English labels in the Dock
 and posts control+up, which fails on macOS 27.
 
+A `Snapshot` starts with an id; `since` that id lists only the elements that are new, gone or changed after it, and the
+whole list when the id is not known any more, was of another `app`, or most of it changed.
+
 `Snapshot` takes `app` (the name as shown or in English, or the bundle id): only that app's elements are listed, read
 from every running process it names. A background app's menu bar is left out (it is not on screen), and so are the
 windows of a hidden or minimized app; a line under the coordinate space says so.
@@ -179,6 +182,11 @@ Working (`docs/superpowers/specs/2026-11-16-rust-port-windows-design.md`). Windo
   to read in one call (a Win32 list of over 200 rows, or one that timed out in the last 5 minutes) is read element by
   element. So is a WPF window the first time, and after that while it holds a long list. A Windows Forms tree view
   without visual styles gives its nodes no name, so they are not listed.
+- `Click`, `Type` and `Scroll` take an element's `title` (and `role`, `app`) in place of `loc`. A left click and text then
+  go through UI Automation, without the pointer, the keyboard or the focus, so the window may be covered; an element that
+  takes no such call is clicked where it shows. A row out of view is found by its exact name. More than one match is
+  refused with where each is. While other windows cover it, Chromium shows a field's new text late, and the answer says so.
+- `Type` sends 32 characters at a time.
 - Windows-only tools: `Screenshot` (Windows.Graphics.Capture, no UI tree), `MultiSelect`, `MultiEdit`.
 - Not ported: desktop control (the user's input is never blocked; stop the agent from the client), `FileSystem`,
   `Registry` and `Process` (`Shell` does them in one PowerShell line).

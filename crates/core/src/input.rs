@@ -62,7 +62,7 @@ pub enum Event {
     KeyUp { key: String, modifiers: Vec<Modifier> },
     /// Releases every modifier key, left and right.
     ReleaseModifiers,
-    /// A character typed as its Unicode text, independent of the keyboard layout.
+    /// Characters (at most [`Desktop::text_burst`]) typed as their Unicode text, independent of the keyboard layout.
     Text(String),
 }
 
@@ -262,7 +262,12 @@ pub async fn type_text(desktop: &dyn Desktop, text: &str) {
             }
             '\t' => key_press(desktop, "tab", &[], CHARACTER_GAP).await,
             _ => {
-                desktop.post(Event::Text(character.to_string()));
+                let mut burst = character.to_string();
+                for _ in 1..desktop.text_burst() {
+                    let Some(next) = characters.next_if(|next| !matches!(next, '\r' | '\n' | '\t')) else { break };
+                    burst.push(next);
+                }
+                desktop.post(Event::Text(burst));
                 pause(desktop, CHARACTER_GAP).await;
             }
         }

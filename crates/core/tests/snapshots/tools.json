@@ -600,11 +600,17 @@
       "readOnlyHint": true,
       "title": "Snapshot"
     },
-    "description": "Captures complete desktop state including: focused window, open applications, interactive elements (buttons, text fields, links, menus with coordinates), and scrollable areas. Set use_vision=True to include screenshot with numbered annotations on interactive elements. 'app' (name as shown or in English, or bundle id) lists only that app's elements, a much shorter answer: use it once you know which app you are working in. Call this first to understand the current desktop state before taking actions.",
+    "description": "Captures complete desktop state including: focused window, open applications, interactive elements (buttons, text fields, links, menus with coordinates), and scrollable areas. Set use_vision=True to include screenshot with numbered annotations on interactive elements. 'app' (name as shown or in English, or bundle id) lists only that app's elements, a much shorter answer: use it once you know which app you are working in. 'since' (the id an earlier Snapshot of yours starts with) lists only what changed after it. Call this first to understand the current desktop state before taking actions.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
         "app": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "since": {
           "type": [
             "string",
             "null"

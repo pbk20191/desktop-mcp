@@ -12,9 +12,11 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Controls::{LVM_GETITEMCOUNT, TVM_GETCOUNT};
-use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetClassNameW, SendMessageTimeoutW, LB_GETCOUNT, SMTO_ABORTIFHUNG};
+use windows::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetClassNameW, SendMessageTimeoutW, LB_FINDSTRINGEXACT, LB_GETCOUNT, LB_SETTOPINDEX, SMTO_ABORTIFHUNG};
 use windows::Win32::System::Com::{CoCreateInstance, CoIncrementMTAUsage, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Accessibility::{
+    IUIAutomationItemContainerPattern, IUIAutomationScrollItemPattern, IUIAutomationVirtualizedItemPattern, PropertyConditionFlags_IgnoreCase, TreeScope_Children, TreeScope_Descendants, UIA_ItemContainerPatternId,
+    UIA_ScrollItemPatternId, UIA_VirtualizedItemPatternId, UIA_E_TIMEOUT,
     CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationSelectionPattern, IUIAutomationTreeWalker, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
     UIA_ControlTypePropertyId, UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_IsControlElementPropertyId, UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId,
     UIA_IsOffscreenPropertyId, UIA_LegacyIAccessibleDefaultActionPropertyId, UIA_LegacyIAccessibleRolePropertyId, UIA_NamePropertyId, UIA_PROPERTY_ID,
@@ -161,6 +163,37 @@ fn overlap(a: RECT, b: RECT) -> Option<RECT> {
     (both.right > both.left && both.bottom > both.top).then_some(both)
 }
 
+/// Whether a call gave up on an app that did not answer in time.
+pub fn is_timeout(error: &windows::core::Error) -> bool {
+    error.code().0 as u32 == UIA_E_TIMEOUT
+}
+
+/// Scrolls to the row named `title` (ignoring case) in a Win32 list box of the window, which gives UI Automation no way
+/// to; whether there is one.
+fn show_list_box_row(hwnd: isize, title: &str) -> bool {
+    struct Look {
+        title: Vec<u16>,
+        found: bool,
+    }
+    unsafe extern "system" fn look(hwnd: HWND, look: LPARAM) -> BOOL {
+        let look = unsafe { &mut *(look.0 as *mut Look) };
+        let mut class = [0u16; 128];
+        let length = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+        if String::from_utf16_lossy(&class[..length]).to_ascii_uppercase().contains("LISTBOX") {
+            let send = |message, wparam, lparam, answer: &mut usize| unsafe { SendMessageTimeoutW(hwnd, message, WPARAM(wparam), LPARAM(lparam), SMTO_ABORTIFHUNG, 1000, Some(answer)) }.0 != 0;
+            let (mut row, mut answer) = (0usize, 0usize);
+            // The system carries the text to the other process. LB_ERR is -1, also where a search starts at the top.
+            if send(LB_FINDSTRINGEXACT, usize::MAX, look.title.as_ptr() as isize, &mut row) && row as i32 >= 0 {
+                look.found = send(LB_SETTOPINDEX, row, 0, &mut answer);
+            }
+        }
+        (!look.found).into()
+    }
+    let mut search = Look { title: title.encode_utf16().chain([0]).collect(), found: false };
+    let _ = unsafe { EnumChildWindows(Some(HWND(hwnd as *mut _)), Some(look), LPARAM(&mut search as *mut Look as isize)) };
+    search.found
+}
+
 /// Whether the system scales the window, its app not being aware of the display's DPI.
 fn is_scaled(hwnd: isize) -> bool {
     let hwnd = HWND(hwnd as *mut _);
@@ -220,6 +253,47 @@ impl WindowTree {
             wait_until_free(hwnd);
         }
         tree
+    }
+
+    /// Scrolls to the element named exactly `title` (ignoring case), which is not in view; whether there is one. `lists`
+    /// are the window's: a list that makes its rows only as they come into view is asked for the row itself.
+    pub fn bring_into_view(&self, title: &str, role: Option<&str>, lists: &[IUIAutomationElement]) -> bool {
+        if show_list_box_row(self.hwnd, title) {
+            return true;
+        }
+        let show = |row: IUIAutomationElement| unsafe {
+            if let Ok(row) = row.GetCurrentPatternAs::<IUIAutomationVirtualizedItemPattern>(UIA_VirtualizedItemPatternId) {
+                let _ = row.Realize();
+            }
+            row.GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId).and_then(|row| row.ScrollIntoView()).is_ok()
+        };
+        let name = VARIANT::from(BSTR::from(title));
+        for list in lists {
+            let row = unsafe { list.GetCurrentPatternAs::<IUIAutomationItemContainerPattern>(UIA_ItemContainerPatternId).and_then(|list| list.FindItemByProperty(None, UIA_NamePropertyId, &name)) };
+            if row.is_ok_and(show) {
+                return true;
+            }
+        }
+        let condition = || unsafe {
+            let named = self.automation.CreatePropertyConditionEx(UIA_NamePropertyId, &name, PropertyConditionFlags_IgnoreCase)?;
+            match role.and_then(|role| CONTROL_TYPES.iter().position(|known| known.eq_ignore_ascii_case(role))) {
+                Some(index) => self.automation.CreateAndCondition(&named, &self.automation.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(50000 + index as i32))?),
+                None => Ok(named),
+            }
+        };
+        let Ok(condition) = condition() else { return false };
+        // Over all of a window with long Win32 lists the call times out; over one list it takes 0.3 to 2 s.
+        if has_long_list(self.hwnd) {
+            return lists.iter().any(|list| unsafe { list.FindFirst(TreeScope_Children, &condition) }.is_ok_and(show));
+        }
+        unsafe { self.root.FindFirst(TreeScope_Descendants, &condition) }.is_ok_and(show)
+    }
+
+    /// The row named exactly `title` (ignoring case) in one of `lists`, asked of the list itself: where another window
+    /// covers it, a long list's rows in view cannot be told from what the screen shows. 0.3 to 2 s a list of 2,000 rows.
+    pub fn row_named(&self, title: &str, lists: &[IUIAutomationElement]) -> Option<IUIAutomationElement> {
+        let named = unsafe { self.automation.CreatePropertyConditionEx(UIA_NamePropertyId, &VARIANT::from(BSTR::from(title)), PropertyConditionFlags_IgnoreCase) }.ok()?;
+        lists.iter().find_map(|list| unsafe { list.FindFirstBuildCache(TreeScope_Children, &named, &self.cache) }.ok())
     }
 
     /// The whole tree was read element by element: whether it can come in one call next time.

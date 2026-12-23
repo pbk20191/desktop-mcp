@@ -43,6 +43,11 @@ pub struct FakeDesktop {
     pub element_looks: RefCell<Vec<Option<desktop_mcp_core::element::FoundElement>>>,
     pub element_deadlines: RefCell<Vec<std::time::Instant>>,
     pub element_hint: Option<&'static str>,
+    /// What `act_on` answers, and what it was asked.
+    pub acted: Option<Result<desktop_mcp_core::element::Acted, String>>,
+    pub acts: RefCell<Vec<(desktop_mcp_core::element::Target, desktop_mcp_core::element::Act)>>,
+    /// What `text_burst` answers, when not 1.
+    pub burst: Option<usize>,
     pub menu_requests: RefCell<Vec<(Option<String>, desktop_mcp_core::menu::Request)>>,
     pub window_source: Option<Rc<dyn desktop_mcp_core::window::WindowSource>>,
     pub launched: RefCell<Vec<String>>,
@@ -127,6 +132,14 @@ impl Desktop for FakeDesktop {
         let mut looks = self.element_looks.borrow_mut();
         let found = if looks.len() > 1 { looks.remove(0) } else { looks.first().cloned().flatten() };
         Box::pin(async move { found })
+    }
+    fn act_on(&self, target: desktop_mcp_core::element::Target, act: desktop_mcp_core::element::Act) -> Pin<Box<dyn Future<Output = Result<desktop_mcp_core::element::Acted, String>>>> {
+        self.acts.borrow_mut().push((target, act));
+        let acted = self.acted.clone().expect("an answer to act_on");
+        Box::pin(async move { acted })
+    }
+    fn text_burst(&self) -> usize {
+        self.burst.unwrap_or(1)
     }
     fn element_hint(&self, _app: Option<&str>) -> Pin<Box<dyn Future<Output = Option<String>>>> {
         let hint = self.element_hint.map(str::to_string);

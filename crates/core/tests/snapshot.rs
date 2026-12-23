@@ -42,7 +42,37 @@ fn the_snapshot_text() {
         "{}\nFocused Window:\n{dialog}\n\nInput Coordinate Space:\nmacOS logical points\n\nOpen Applications:\n{dialog}\n\nList of Interactive Elements:\n{header}\n## Safari\n0|AXButton|Back \\| Home Page|(30,30)\n1|AXButton|Go|(30,30)|{{\"value\": \"a\\\"b/ü\", \"checked\": true, \"n\": 2}}\n\nList of Scrollable Elements:\n{header}\n## Safari\n2|AXButton|Page|(30,30)\n\nNote: Screenshot capture failed, so no annotated image is attached. The elements\nlisted above are still valid; call Snapshot again if you need the screenshot.\nIf this persists, grant Screen Recording in System Settings > Privacy & Security\n(or call Permissions with request=true).\n",
         desktop_mcp_core::permissions::ACCESSIBILITY_MESSAGE
     );
-    assert_eq!(texts(&answer), [expected]);
+    let text = texts(&answer).remove(0);
+    let (id, text) = text.split_once('\n').expect("the id's line");
+    assert!(id.starts_with("Snapshot ") && id.len() == "Snapshot ".len() + 6, "{id}");
+    assert_eq!(text, expected);
+}
+
+#[test]
+fn since_an_earlier_snapshot_only_what_changed_is_listed() {
+    let desktop = Rc::new(FakeDesktop::default());
+    let show = |interactive: Vec<TreeNode>| *desktop.snapshot_state.borrow_mut() = State { trusted: true, tree: TreeState { interactive, scrollable: vec![] }, ..State::default() };
+    let look = |arguments| texts(&call_tool(&desktop, &["Snapshot"], "Snapshot", arguments)).remove(0);
+    let id = |text: &str| text["Snapshot ".len()..][..6].to_string();
+    let on = |on: bool| node("Wrap", vec![("checked".into(), Meta::Bool(on))]);
+    let still = || (0..9).map(|i| node(&format!("Still {i}"), vec![])).collect::<Vec<_>>();
+    show([still(), vec![node("Same", vec![]), node("Same", vec![]), node("Old", vec![]), on(false)]].concat());
+    let first = look(json!({}));
+    let same = look(json!({"since": id(&first)}));
+    assert!(same.contains("are those of") && !same.contains("Same"), "{same}");
+    show([still(), vec![node("Same", vec![]), on(true), node("New", vec![])]].concat());
+    let changed = look(json!({"since": id(&first)}));
+    let rows = "## Safari\n~AXButton|Wrap|(30,30)|{\"checked\": true}\n+AXButton|New|(30,30)\n-AXButton|Same|(30,30)\n-AXButton|Old|(30,30)\n";
+    assert!(changed.starts_with("Snapshot ") && changed.ends_with(rows), "{changed}");
+    let retitled = |node: TreeNode| TreeNode { window_name: "* Safari".into(), ..node };
+    show(still().into_iter().chain([node("Same", vec![]), node("Same", vec![]), node("Old", vec![]), on(true)]).map(retitled).collect());
+    let retitled = look(json!({"since": id(&first)}));
+    assert!(retitled.ends_with("## * Safari\n~AXButton|Wrap|(30,30)|{\"checked\": true}\n"), "{retitled}");
+    // An id that names nothing, or a snapshot of something else, gives the whole list.
+    for arguments in [json!({"since": "nosuch"}), json!({"since": id(&first), "app": "Safari"})] {
+        let whole = look(arguments);
+        assert!(whole.contains(", whole (") && whole.contains("Still 3"), "{whole}");
+    }
 }
 
 #[test]

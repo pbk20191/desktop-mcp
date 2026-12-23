@@ -15,6 +15,38 @@ pub struct FoundElement {
     pub center: (f64, f64),
 }
 
+/// The element a tool is to act on, named instead of pointed at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    /// Its name, as Snapshot lists it.
+    pub title: String,
+    pub role: Option<String>,
+    /// The app it is in; else the focused window's.
+    pub app: Option<String>,
+}
+
+/// What to do with a [`Target`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    /// What a click does, through the accessibility interface, so the window may be covered.
+    Press,
+    /// Put `text` in a field the same way: instead of what it holds when `clear`, else after it, or before it when
+    /// `at_start`.
+    SetText { text: String, clear: bool, at_start: bool },
+    /// Only find it, where a click reaches it.
+    Point,
+    /// Only bring it into view in its list or page.
+    Reveal,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Acted {
+    /// Done, in the past tense: `Pressed Button "Save"`.
+    Done(String),
+    /// Not done: it takes no such act, or none was asked for. This is where it shows.
+    At(FoundElement),
+}
+
 /// What the walk reads of an element in one round trip. Never the value.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ElementAttributes {

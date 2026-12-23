@@ -158,6 +158,16 @@ impl Desktop for WindowsDesktop {
         crate::windows_list::window_at(at.map(|(x, y)| (x as i32, y as i32)))
     }
 
+    fn act_on(&self, target: desktop_mcp_core::element::Target, act: desktop_mcp_core::element::Act) -> Pending<Result<desktop_mcp_core::element::Acted, String>> {
+        Box::pin(pool::offload(move || crate::acting::act_on(&target, &act)))
+    }
+
+    /// 1,000 characters arrived whole in Win32, rich text, WPF, console and Chromium fields in bursts of up to 256
+    /// (2026-12-23); one at a time they took 11 s.
+    fn text_burst(&self) -> usize {
+        32
+    }
+
     fn editing_keys(&self) -> &'static desktop_mcp_core::input::EditingKeys {
         &crate::input::EDITING
     }
