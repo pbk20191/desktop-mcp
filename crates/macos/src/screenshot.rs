@@ -1,6 +1,6 @@
-//! The annotated screenshot of `Snapshot(use_vision=True)`: every display captured by the system's
-//! `screencapture` tool, stitched left to right, a numbered box drawn over each element (ids match the snapshot's),
-//! scaled and encoded as PNG off the event loop.
+//! The annotated screenshot of `Snapshot(use_vision=True)`: the display the snapshot is about, captured by the system's
+//! `screencapture` tool and scaled down, a numbered box drawn over each element on it (ids match the snapshot's),
+//! encoded as PNG off the event loop.
 use crate::clipboard::{bitmap_context, encode_png};
 use crate::displays::DisplayInfo;
 use desktop_mcp_core::snapshot::{BoundingBox, TreeNode};
@@ -11,7 +11,17 @@ use objc2_image_io::CGImageSource;
 use std::collections::HashSet;
 use std::time::Duration;
 
-const PADDING: usize = 5;
+/// The longer side of the image at most. One display's 13 pt text is still readable at this size; three displays side
+/// by side were not (2026-12-23), so only one is shown.
+const MAX_SIDE: f64 = 1568.0;
+/// The numbers' font size, in image pixels.
+const LABEL_SIZE: f64 = 12.0;
+
+/// An annotated screenshot, and how to turn its coordinates into the screen's.
+pub struct Shot {
+    pub png: Vec<u8>,
+    pub note: String,
+}
 
 /// Asks for Screen Recording once when it is not granted; whether it is granted.
 pub fn ensure_permission() -> bool {
@@ -39,19 +49,10 @@ pub(crate) async fn capture(display: &DisplayInfo, ids: &[u32]) -> Option<Vec<u8
     bytes.filter(|_| run.is_ok_and(|run| run.status == 0))
 }
 
-/// The annotated screenshot as PNG, `scale` (< 1) shrinking it to logical points; `None` when nothing could be
-/// captured.
-pub async fn annotated(nodes: Vec<TreeNode>, scale: f64) -> Option<Vec<u8>> {
-    let displays = crate::displays::all();
-    let ids = active_ids();
-    let mut captures = Vec::new();
-    for display in &displays {
-        captures.push(capture(display, &ids).await);
-    }
-    if captures.iter().all(Option::is_none) {
-        return None;
-    }
-    crate::main_loop::offload(move || compose(&displays, &captures, &nodes, scale)).await
+/// The annotated screenshot of `display`; `None` when it could not be captured.
+pub async fn annotated(nodes: Vec<TreeNode>, display: DisplayInfo) -> Option<Shot> {
+    let png = capture(&display, &active_ids()).await?;
+    crate::main_loop::offload(move || compose(&png, &display, &nodes)).await
 }
 
 fn decode(png: &[u8]) -> Option<CFRetained<CGImage>> {
@@ -63,63 +64,32 @@ fn rect(x: f64, y: f64, width: f64, height: f64) -> CGRect {
     CGRect { origin: CGPoint { x, y }, size: CGSize { width, height } }
 }
 
-fn compose(displays: &[DisplayInfo], captures: &[Option<Vec<u8>>], nodes: &[TreeNode], scale: f64) -> Option<Vec<u8>> {
-    // Every display at native resolution, left to right, tops aligned.
-    let width: usize = displays.iter().map(|d| d.pixel_width).sum();
-    let height = displays.iter().map(|d| d.pixel_height).max()?;
-    let canvas = bitmap_context(width, height)?;
-    CGContext::set_gray_fill_color(Some(&canvas), 0.0, 1.0);
-    CGContext::fill_rect(Some(&canvas), rect(0.0, 0.0, width as f64, height as f64));
-    for (display, png) in displays.iter().zip(captures) {
-        let Some(image) = png.as_deref().and_then(decode) else { continue };
-        // Bottom-left origin: a display's top edge sits at the top of the canvas.
-        let at = rect(display.pixel_left as f64, (height - display.pixel_height) as f64, display.pixel_width as f64, display.pixel_height as f64);
-        CGContext::draw_image(Some(&canvas), at, Some(&image));
-    }
-    let shot = CGBitmapContextCreateImage(Some(&canvas))?;
-    let annotated = annotate(&shot, nodes, displays)?;
-    let last = if scale > 0.0 && scale < 1.0 { resize(&annotated, scale).unwrap_or(annotated) } else { annotated };
-    encode_png(&last)
-}
-
-fn annotate(shot: &CGImage, nodes: &[TreeNode], displays: &[DisplayInfo]) -> Option<CFRetained<CGImage>> {
-    let (shot_width, shot_height) = (CGImage::width(Some(shot)), CGImage::height(Some(shot)));
-    let width = (shot_width as f64 + 1.5 * PADDING as f64) as usize;
-    let height = (shot_height as f64 + 1.5 * PADDING as f64) as usize;
+/// `png`, a capture of `display`, at most one pixel per point and [`MAX_SIDE`] long, with the boxes of the `nodes` on
+/// that display. Scaled first, so the numbers stay readable.
+pub fn compose(png: &[u8], display: &DisplayInfo, nodes: &[TreeNode]) -> Option<Shot> {
+    let frame = &display.logical;
+    let scale = (MAX_SIDE / frame.width.max(frame.height)).min(1.0);
+    let (width, height) = (((frame.width * scale).round() as usize).max(1), ((frame.height * scale).round() as usize).max(1));
     let context = bitmap_context(width, height)?;
     let c = Some(&*context);
-    CGContext::set_rgb_fill_color(c, 1.0, 1.0, 1.0, 1.0);
-    CGContext::fill_rect(c, rect(0.0, 0.0, width as f64, height as f64));
-    CGContext::draw_image(c, rect(PADDING as f64, (height - PADDING - shot_height) as f64, shot_width as f64, shot_height as f64), Some(shot));
+    CGContext::set_interpolation_quality(c, CGInterpolationQuality::High);
+    CGContext::draw_image(c, rect(0.0, 0.0, width as f64, height as f64), Some(&*decode(png)?));
     // Everything below is in top-left coordinates.
     CGContext::translate_ctm(c, 0.0, height as f64);
     CGContext::scale_ctm(c, 1.0, -1.0);
     CGContext::set_text_matrix(c, CGAffineTransform { a: 1.0, b: 0.0, c: 0.0, d: -1.0, tx: 0.0, ty: 0.0 });
 
-    let font_scale = displays.first().map_or(1.0, |d| d.scale);
-    let font = unsafe { CTFont::with_name(&CFString::from_static_str("Helvetica"), (14.0 * font_scale).floor().max(12.0), std::ptr::null()) };
-    let virtual_left = displays.first().map_or(0.0, |d| d.logical.x);
-    let virtual_top = displays.iter().map(|d| d.logical.y).fold(f64::INFINITY, f64::min);
-    let virtual_top = if virtual_top.is_finite() { virtual_top } else { 0.0 };
-    let logical_width: f64 = displays.iter().map(|d| d.logical.width).sum();
-    let average_scale = shot_width as f64 / logical_width.max(1.0);
-    let to_pixels = |x: f64, y: f64, display: Option<&DisplayInfo>| -> (i64, i64) {
-        match display {
-            Some(d) => (d.pixel_left as i64 + ((x - d.logical.x) * d.scale) as i64 + PADDING as i64, ((y - d.logical.y) * d.scale) as i64 + PADDING as i64),
-            None => (((x - virtual_left) * average_scale) as i64 + PADDING as i64, ((y - virtual_top) * average_scale) as i64 + PADDING as i64),
-        }
-    };
+    let font = unsafe { CTFont::with_name(&CFString::from_static_str("Helvetica"), LABEL_SIZE, std::ptr::null()) };
+    let to_pixels = |x: i64, y: i64| (((x as f64 - frame.x) * scale) as i64, ((y as f64 - frame.y) * scale) as i64);
 
     let mut seen: HashSet<BoundingBox> = HashSet::new();
     for (label, node) in nodes.iter().enumerate() {
         let b = node.bounding_box;
-        if b.width <= 0 || b.height <= 0 || !seen.insert(b) {
+        let (cx, cy) = ((b.left + b.right) as f64 / 2.0, (b.top + b.bottom) as f64 / 2.0);
+        if b.width <= 0 || b.height <= 0 || !display.contains(cx, cy) || !seen.insert(b) {
             continue;
         }
-        let (cx, cy) = ((b.left + b.right) as f64 / 2.0, (b.top + b.bottom) as f64 / 2.0);
-        let display = displays.iter().find(|d| d.contains(cx, cy));
-        let (x1, y1) = to_pixels(b.left as f64, b.top as f64, display);
-        let (x2, y2) = to_pixels(b.right as f64, b.bottom as f64, display);
+        let ((x1, y1), (x2, y2)) = (to_pixels(b.left, b.top), to_pixels(b.right, b.bottom));
         let (r, g, bl) = label_color(label);
         CGContext::set_rgb_stroke_color(c, r, g, bl, 1.0);
         CGContext::set_line_width(c, 2.0);
@@ -137,7 +107,7 @@ fn annotate(shot: &CGImage, nodes: &[TreeNode], displays: &[DisplayInfo]) -> Opt
         // The tag sits above the box's right edge, or below it when there is no room.
         let tag_x = x2 - text_width - 4;
         let mut tag_y = y1 - text_height - 4;
-        if tag_y < PADDING as i64 {
+        if tag_y < 0 {
             tag_y = y2;
         }
         CGContext::set_rgb_fill_color(c, r, g, bl, 1.0);
@@ -145,26 +115,22 @@ fn annotate(shot: &CGImage, nodes: &[TreeNode], displays: &[DisplayInfo]) -> Opt
         CGContext::set_text_position(c, (tag_x + 2) as f64, (tag_y + 2) as f64 + ascent);
         unsafe { line.draw(&context) };
     }
-    CGBitmapContextCreateImage(Some(&context))
+    let png = encode_png(&*CGBitmapContextCreateImage(Some(&context))?)?;
+    let note = format!(
+        "The image shows one display, at {width}x{height}: multiply image coordinates by {:.4} and add [{},{}] for screen coordinates.",
+        frame.width / width as f64, frame.x as i64, frame.y as i64
+    );
+    Some(Shot { png, note })
 }
 
-/// A stable, readable colour per label (each channel 50 to 255): a splitmix sequence seeded by the label.
+/// A stable colour per label, dark enough for the white number (each channel 50 to 180): a splitmix sequence seeded by the label.
 fn label_color(label: usize) -> (f64, f64, f64) {
     let mut state = (label as u64).wrapping_add(0x9E37_79B9_7F4A_7C15);
     let mut next = || {
         state = (state ^ (state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         state = (state ^ (state >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         state ^= state >> 31;
-        (50 + state % 206) as f64 / 255.0
+        (50 + state % 131) as f64 / 255.0
     };
     (next(), next(), next())
-}
-
-fn resize(image: &CGImage, scale: f64) -> Option<CFRetained<CGImage>> {
-    let width = ((CGImage::width(Some(image)) as f64 * scale) as usize).max(1);
-    let height = ((CGImage::height(Some(image)) as f64 * scale) as usize).max(1);
-    let context = bitmap_context(width, height)?;
-    CGContext::set_interpolation_quality(Some(&context), CGInterpolationQuality::High);
-    CGContext::draw_image(Some(&context), rect(0.0, 0.0, width as f64, height as f64), Some(image));
-    CGBitmapContextCreateImage(Some(&context))
 }

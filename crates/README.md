@@ -84,7 +84,9 @@ and posts control+up, which fails on macOS 27.
 from every running process it names. A background app's menu bar is left out (it is not on screen), and so are the
 windows of a hidden or minimized app; a line under the coordinate space says so.
 
-A text in the answer (a name, a value, the selection) is cut at 200 characters.
+A text in the answer (a name, a value, the selection) is cut at 200 characters. The `use_vision` image shows only the
+display the focused window (or `app`'s) is on, else the main one, at most 1568 pixels long; a line says how its
+coordinates map to the screen.
 
 An Electron app turns its page's accessibility on 2 s after it is first asked (and counts again when asked again
 meanwhile), so the first `Snapshot` of such an app waits for the page, up to 3 s; later ones do not. While other windows

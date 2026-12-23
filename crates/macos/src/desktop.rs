@@ -180,10 +180,13 @@ impl Desktop for MacDesktop {
             let (mut state, display) = crate::main_loop::offload(move || crate::snapshot::state(owner, pids.as_deref())).await;
             if use_vision {
                 crate::screenshot::ensure_permission();
-                // Scaled from the Retina capture to that display's points, so image and Click coordinates
-                // agree.
-                let scale = display.map_or(1.0, |d| (1.0 / d.scale).min(1.0));
-                state.screenshot = crate::screenshot::annotated(state.tree.interactive.clone(), scale).await;
+                // The display the snapshot is about; the main one when no window tells.
+                if let Some(display) = display.or_else(|| crate::displays::containing(0.0, 0.0)) {
+                    if let Some(shot) = crate::screenshot::annotated(state.tree.interactive.clone(), display).await {
+                        state.notes.push(shot.note);
+                        state.screenshot = Some(shot.png);
+                    }
+                }
             }
             Ok(state)
         })

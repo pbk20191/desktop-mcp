@@ -15,8 +15,6 @@ pub struct DisplayInfo {
     pub pixel_height: usize,
     /// Pixels per point.
     pub scale: f64,
-    /// Horizontal offset of this display inside a left-to-right stitch of all displays.
-    pub pixel_left: usize,
 }
 
 impl DisplayInfo {
@@ -26,7 +24,7 @@ impl DisplayInfo {
     }
 }
 
-/// Active displays, left to right, with `pixel_left` filled in for a left-to-right stitch.
+/// Active displays, left to right.
 pub fn all() -> Vec<DisplayInfo> {
     let mut count = 0u32;
     if unsafe { CGGetActiveDisplayList(0, std::ptr::null_mut(), &mut count) }.0 != 0 || count == 0 {
@@ -49,16 +47,10 @@ pub fn all() -> Vec<DisplayInfo> {
                 pixel_width,
                 pixel_height,
                 scale: if bounds.size.width > 0.0 { pixel_width as f64 / bounds.size.width } else { 1.0 },
-                pixel_left: 0,
             }
         })
         .collect();
     displays.sort_by(|a, b| a.logical.x.total_cmp(&b.logical.x));
-    let mut left = 0;
-    for display in &mut displays {
-        display.pixel_left = left;
-        left += display.pixel_width;
-    }
     displays
 }
 
