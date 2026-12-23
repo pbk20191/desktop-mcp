@@ -399,7 +399,10 @@ impl Desktop for WindowsDesktop {
                 if !crate::tree::answers(window.hwnd) {
                     continue;
                 }
-                let Some(source) = crate::uia::WindowTree::new(window.hwnd) else { continue };
+                // Chromium gives its whole tree at once quickly (30-300 ms); element by element, a long list there takes
+                // seconds.
+                let whole = if crate::windows_list::is_chromium(window.hwnd) { crate::uia::WindowTree::prefetched(window.hwnd) } else { None };
+                let Some(source) = whole.or_else(|| crate::uia::WindowTree::new(window.hwnd)) else { continue };
                 if let Some((element, exact)) = crate::tree::find_in(&source, title.as_deref(), role.as_deref(), deadline) {
                     let (left, top, right, bottom) = element.rect;
                     let found = desktop_mcp_core::element::FoundElement { role: element.control_type, title: element.name, center: ((left + right) / 2.0, (top + bottom) / 2.0) };

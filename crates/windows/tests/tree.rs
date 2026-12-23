@@ -51,6 +51,9 @@ fn budget_stops_the_walk() {
     let walk = walk_window(&Wide { children: 50 }, "Win", false, (0.0, 0.0, 100.0, 100.0), &limits, Order::DepthFirst);
     assert!(!walk.stopped_early);
     assert_eq!(walk.interactive.len(), 50);
+    // More children than are read of one parent: said too.
+    let walk = walk_window(&Wide { children: 400 }, "Win", false, (0.0, 0.0, 100.0, 100.0), &Limits::default(), Order::DepthFirst);
+    assert!(walk.stopped_early && walk.interactive.len() == 300);
 }
 
 /// A root with a deep branch first (a web page: 1, 10, 11, … 59), then two shallow buttons (2, 3).

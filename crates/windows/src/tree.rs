@@ -92,9 +92,13 @@ pub trait TreeSource {
     fn root(&self) -> Option<Self::Node>;
     /// `None` when the node has no identity; such a node is always walked.
     fn identity(&self, node: &Self::Node) -> Option<Self::Identity>;
-    /// At most `limit` children.
+    /// At most `limit` children: when there are more, those in view if they can be told.
     fn children(&self, node: &Self::Node, limit: usize) -> Vec<Self::Node>;
     fn props(&self, node: &Self::Node) -> ElementProps;
+    /// Whether something could not be read so far.
+    fn failed(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -252,9 +256,12 @@ pub fn walk_window<S: TreeSource>(source: &S, window_name: &str, browser: bool, 
             scrollable.extend(node(&ElementProps { name: fallback_name(&element), ..element.clone() }, window_name, window, metadata).map(|found| (path.clone(), found)));
         }
         let children = source.children(&current, limits.children_per_parent);
+        // As many as were asked for: there are more, unread.
+        walk.stopped_early |= children.len() >= limits.children_per_parent;
         walk.page |= element.control_type == "Document" && !children.is_empty();
         frontier.add_children(&path, children);
     }
+    walk.stopped_early |= source.failed();
     walk.interactive = in_document_order(interactive);
     walk.scrollable = in_document_order(scrollable);
     walk
@@ -407,7 +414,10 @@ pub fn walk(windows: &[TopWindow], limits: &Limits, only: Option<&[u32]>) -> Wal
         remaining.deadline = limits.deadline.saturating_sub(started.elapsed());
         // Only an application window has a page to wait for: an Electron menu or tooltip has none.
         let application = windows.iter().any(|listed| listed.hwnd == window.hwnd);
-        let Some(walked) = (if application { read_app_window(window, &remaining) } else { read_window(window, &remaining) }) else { continue };
+        let Some(walked) = (if application { read_app_window(window, &remaining) } else { read_window(window, &remaining) }) else {
+            result.stopped_early |= crate::uia::is_slow(window.hwnd);
+            continue;
+        };
         remaining.elements = remaining.elements.saturating_sub(walked.read);
         // An element whose centre (where Click lands) another window covers is not listed.
         let visible = |element: &TreeNode| shows(window.hwnd, element.bounding_box.center());
