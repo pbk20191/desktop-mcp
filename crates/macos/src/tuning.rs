@@ -7,6 +7,10 @@ use std::time::Duration;
 /// rather than freezing it (Swift port).
 pub const AX_MESSAGING_TIMEOUT: f32 = 0.5;
 
+/// How long Snapshot reads one app's elements before it answers with what it has. Finder, Xcode, Safari, Slack and
+/// Chrome took 0.07 to 0.5 s (2026-12-23); the same limit as on Windows.
+pub const READ_LIMIT: Duration = Duration::from_secs(4);
+
 /// How long an Electron window's page is waited for the first time it is read, and between looks. Chromium turns a
 /// page's accessibility on 2 s after the last request (kTwoSecondDelay in Electron's electron_application.mm);
 /// GitHub Desktop's page was there 2.2 to 2.3 s after the first Snapshot (2026-12-23).

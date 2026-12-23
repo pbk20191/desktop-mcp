@@ -46,3 +46,14 @@ fn long_texts_are_cut_but_not_a_url() {
     assert_eq!(node.name, short);
     assert_eq!(node.metadata, [text("value", &short), text("url", &long), text("placeholder", "short")]);
 }
+
+#[test]
+fn only_the_rows_of_a_long_table_in_view_are_kept() {
+    use desktop_mcp_macos::snapshot::rows_within;
+    let mut looked = 0;
+    let mut rows = |top, bottom| rows_within(28394, top, bottom, |row| { looked += 1; Some((row as i64 * 26, row as i64 * 26 + 26)) });
+    assert_eq!(rows(2600, 2860), Some(99..111), "ten rows and one on each side");
+    assert_eq!(rows(-100, 26), Some(0..2), "at the top");
+    assert!(looked < 100, "{looked}");
+    assert_eq!(rows_within(100, 0, 50, |_| None), None, "rows without a place");
+}

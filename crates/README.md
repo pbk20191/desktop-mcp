@@ -88,6 +88,9 @@ A text in the answer (a name, a value, the selection) is cut at 200 characters. 
 display the focused window (or `app`'s) is on, else the main one, at most 1568 pixels long; a line says how its
 coordinates map to the screen.
 
+Of a table with 50 rows or more, only the rows in view are read, and one app's elements are read for at most 4 s; a
+line says when that cut the list short.
+
 An Electron app turns its page's accessibility on 2 s after it is first asked (and counts again when asked again
 meanwhile), so the first `Snapshot` of such an app waits for the page, up to 3 s; later ones do not. While other windows
 cover the app completely its page does not come at all: `Snapshot` does not wait then, and says to bring the app to the
