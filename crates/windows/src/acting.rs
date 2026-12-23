@@ -1,7 +1,7 @@
 //! Acting on an element named rather than pointed at, through UI Automation: no pointer, no keyboard, no focus, so a
 //! window other windows cover works too. What an element does not take that way is left to the caller's click.
 #![allow(non_upper_case_globals)] // UI Automation's constants in patterns
-use crate::tree::{classify, fallback_name, find_all, is_browser, shows, ElementProps, Found, TreeSource};
+use crate::tree::{classify, fallback_name, find_all, is_browser, shows, wait_for_page, ElementProps, Found, TreeSource};
 use crate::uia::{is_timeout, WindowTree};
 use crate::windows_list::TopWindow;
 use desktop_mcp_core::element::{Act, Acted, FoundElement, Target};
@@ -211,7 +211,8 @@ fn set_text(found: &Match, text: &str, clear: bool, at_start: bool) -> Option<Re
         // It may still come: typing the text as well could put it there twice.
         return (!clear).then(|| Ok(format!("Put \"{text}\" in {name} (it does not show it yet; look before typing it again)")));
     }
-    let differs = if now == wanted { String::new() } else { format!(" (it now holds \"{}\")", now.chars().take(200).collect::<String>()) };
+    // Either the app changed the text, or it still shows what an earlier call left: a covered Chromium page is late.
+    let differs = if now == wanted { String::new() } else { format!(" (it shows \"{}\" so far; look before typing it again)", now.chars().take(200).collect::<String>()) };
     Some(Ok(format!("Put \"{text}\" in {name}{differs}")))
 }
 
@@ -228,6 +229,7 @@ pub fn act_on(target: &Target, act: &Act) -> Result<Acted, String> {
         if !crate::tree::answers(window.hwnd) {
             continue;
         }
+        wait_for_page(&window);
         if let Some(element) = find(&window, target, act, deadline)? {
             let exact = element.exact;
             if exact || found.is_none() {

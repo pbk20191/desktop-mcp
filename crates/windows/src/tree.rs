@@ -390,6 +390,14 @@ fn read_app_window(window: &TopWindow, limits: &Limits) -> Option<WindowWalk> {
     Some(walked)
 }
 
+/// Reads an Electron process's window once before anything is looked for in it by name, as a Snapshot would have: until
+/// then it has no page.
+pub fn wait_for_page(window: &TopWindow) {
+    if !is_browser(&window.exe) && crate::windows_list::is_chromium(window.hwnd) && !ASKED.lock().unwrap().contains(&window.pid) {
+        read_app_window(window, &Limits::default());
+    }
+}
+
 /// Lists `windows` (the applications') and walks every shown top-level window (owned dialogs, menus and popups
 /// too) that is not minimized and answers, front to back, sharing one budget; an element another window covers is
 /// left out (its window stays listed), and a window others cover completely is not walked. The focused window is the foreground window's root, application window or
